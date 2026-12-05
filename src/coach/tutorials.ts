@@ -1,17 +1,25 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSyncExternalStore } from "react";
-
-export type TutorialPage = "home" | "expenses" | "budget" | "analytics" | "profile";
+import { assertAccountDataWritable, persistAccountData } from "../security/accountDataGuard";
+export type TutorialPage = "app" | "home" | "expenses" | "budget" | "analytics" | "profile";
 export type TutorialProgress = Partial<Record<TutorialPage, "completed" | "skipped">>;
-export type TourStep = { target: string | null; message: string };
-export type TourState = { owner: string | null; page: TutorialPage | null; step: number; replay: boolean };
-
+export type TourStep = { target: string | null; message: string; title?: string; route?: string };
+export type TourState = { owner: string | null; page: TutorialPage | null; step: number; phase: "offer" | "steps" | "complete" };
+export type AppTourRecord = { status: "not_started" | "in_progress" | "completed" | "dismissed"; step: number };
 const ELIGIBLE_PREFIX = "ts_coach_tutorials_eligible_v1_";
 const PROGRESS_PREFIX = "ts_coach_tutorials_progress_v1_";
 const ACTIVE_PREFIX = "ts_coach_tutorials_active_v1_";
+export const appTourKey = (owner: string) => "ts_app_tour_v1_" + encodeURIComponent(owner);
 const key = (prefix: string, owner: string) => prefix + encodeURIComponent(owner.trim().toLowerCase());
-
 export const TUTORIALS: Record<TutorialPage, TourStep[]> = {
+  app: [
+    { target: "home-overview", route: "/", title: "Your money, at a glance.", message: "See your financial activity and understand where you stand, all in one place." },
+    { target: "tab-expenses", route: "/", title: "Every transaction tells a story.", message: "Track what comes in and goes out. Add expenses manually when you need to." },
+    { target: "budget-savings", route: "/budget", title: "Give your money a direction.", message: "Find budgets and savings here. Set spending limits and choose goals that matter to you." },
+    { target: "budget-ajo", route: "/budget", title: "Some goals are better together.", message: "Explore Ajo options with people you trust. Availability and contributions depend on your account." },
+    { target: "tab-analytics", route: "/budget", title: "See the bigger picture.", message: "Understand patterns in your recorded activity. Your insights grow as you add transactions." },
+    { target: "coach", route: "/", title: "Your money has a smarter side.", message: "Ask questions and explore your finances with Smart Coach. Available guidance depends on your data and account access." },
+  ],
   home: [
     { target: "coach", message: "Hey! I'm your Smart Coach, your personal money companion. I'll help you understand your finances, manage your spending, and make smarter money decisions. Let me show you around!" },
     { target: "home-qr", message: "Here's your personal QR code! Other TallySpends users can scan it to find and connect with you easily." },
@@ -25,7 +33,7 @@ export const TUTORIALS: Record<TutorialPage, TourStep[]> = {
     { target: "expenses-filters", message: "Use the date controls and category breakdown to narrow down and understand your spending." },
   ],
   budget: [
-    { target: "budget-available", message: "This shows how much money you have available to plan with, so you can decide what goes towards budgets and savings." },
+    { target: "budget-available", message: "This shows what remains of your monthly budget after recorded spending. It is a spending plan, not a bank or wallet balance." },
     { target: "budget-items", message: "Give your money a purpose. Create budgets for everyday categories and keep track of your spending limits." },
     { target: "budget-savings", message: "Create savings goals, set targets, and follow your progress." },
     { target: "budget-ajo", message: "Create or join an Ajo circle, contribute with people you trust, and work towards shared savings goals." },
@@ -41,64 +49,120 @@ export const TUTORIALS: Record<TutorialPage, TourStep[]> = {
   ],
 };
 
-let tour: TourState = { owner: null, page: null, step: 0, replay: false };
-let queuedReplay: { owner: string; page: TutorialPage } | null = null;
+let tour: TourState = { owner: null, page: null, step: 0, phase: "steps" };
+let epoch = 0;
+let queue: Promise<unknown> = Promise.resolve();
+let replayRequest: { owner: string; page: TutorialPage } | null = null;
+let suppressAutomaticTour = false;
 const listeners = new Set<() => void>();
-const publish = (value: TourState) => { tour = value; listeners.forEach(listener => listener()); };
-const subscribe = (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); };
+const publish = (value: TourState) => { tour = value; listeners.forEach(fn => fn()); };
+const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
 export const getTourSnapshot = () => tour;
-export const getQueuedTutorialReplay = () => queuedReplay;
 export function useTour() { return useSyncExternalStore(subscribe, getTourSnapshot, getTourSnapshot); }
-
+function serialize<T>(action: () => Promise<T>): Promise<T> { const job = queue.catch(() => {}).then(action); queue = job.catch(() => {}); return job; }
 export async function enrollFirstTimeUser(owner: string) {
   if (!owner.trim()) return;
-  await AsyncStorage.setItem(key(ELIGIBLE_PREFIX, owner), "1");
-  if (!(await AsyncStorage.getItem(key(PROGRESS_PREFIX, owner)))) await AsyncStorage.setItem(key(PROGRESS_PREFIX, owner), "{}");
+  assertAccountDataWritable(owner);
+  await persistAccountData(owner, () => AsyncStorage.setItem(key(ELIGIBLE_PREFIX, owner), "1"));
+  if (await AsyncStorage.getItem(appTourKey(owner)) === null) {
+    await persistAccountData(owner, () => AsyncStorage.setItem(appTourKey(owner), JSON.stringify({ status: "not_started", step: 0 })));
+  }
 }
-export async function isFirstTimeTutorialUser(owner: string) {
-  return !!owner.trim() && await AsyncStorage.getItem(key(ELIGIBLE_PREFIX, owner)) === "1";
-}
+export async function isFirstTimeTutorialUser(owner: string) { assertAccountDataWritable(owner); return !!owner.trim() && await AsyncStorage.getItem(key(ELIGIBLE_PREFIX, owner)) === "1"; }
 export async function getTutorialProgress(owner: string): Promise<TutorialProgress> {
-  if (!owner.trim()) return {};
-  try { const raw = await AsyncStorage.getItem(key(PROGRESS_PREFIX, owner)); const value: unknown = raw ? JSON.parse(raw) : {}; return value && typeof value === "object" && !Array.isArray(value) ? value as TutorialProgress : {}; }
-  catch { return {}; }
+  assertAccountDataWritable(owner);
+  const raw = await AsyncStorage.getItem(key(PROGRESS_PREFIX, owner));
+  return raw ? JSON.parse(raw) : {};
+}
+export async function readAppTour(owner: string): Promise<AppTourRecord | null> {
+  assertAccountDataWritable(owner);
+  const raw = await AsyncStorage.getItem(appTourKey(owner));
+  if (!raw) return null; // Existing accounts are never newly enrolled by reading.
+  const record = JSON.parse(raw);
+  if (!["not_started","in_progress","completed","dismissed"].includes(record?.status) || !Number.isInteger(record.step) || record.step < 0 || record.step >= TUTORIALS.app.length) throw new Error("Couldn't read your tour progress.");
+  return record;
 }
 export async function markTutorialFinished(owner: string, page: TutorialPage, result: "completed" | "skipped") {
-  if (!owner.trim()) return;
+  if (page === "app") { await persistAccountData(owner, () => AsyncStorage.setItem(appTourKey(owner), JSON.stringify({ status: result === "completed" ? "completed" : "dismissed", step: 0 }))); return; }
   const progress = await getTutorialProgress(owner);
-  await AsyncStorage.setItem(key(PROGRESS_PREFIX, owner), JSON.stringify({ ...progress, [page]: result }));
+  await persistAccountData(owner, () => AsyncStorage.setItem(key(PROGRESS_PREFIX, owner), JSON.stringify({ ...progress, [page]: result })));
 }
-export async function startTutorial(owner: string, page: TutorialPage, replay = false) {
-  if (!owner.trim() || !TUTORIALS[page].length) return;
-  if (!replay && !(await isFirstTimeTutorialUser(owner))) return;
-  const progress = await getTutorialProgress(owner);
-  if (!replay && progress[page]) return;
-  let step = 0;
-  if (!replay) {
-    const saved = Number(await AsyncStorage.getItem(key(ACTIVE_PREFIX, owner) + "_" + page));
-    if (Number.isInteger(saved) && saved >= 0 && saved < TUTORIALS[page].length) step = saved;
-  } else await AsyncStorage.removeItem(key(ACTIVE_PREFIX, owner) + "_" + page);
-  publish({ owner, page, step, replay });
+export function startTutorial(owner: string, page: TutorialPage, replay = false) {
+  const started = epoch;
+  return serialize(async () => {
+    if (!owner.trim() || started !== epoch) return false;
+    if (replay) {
+      publish({ owner, page, step: 0, phase: "steps" });
+      return true;
+    }
+    if (page !== "app") return false;
+    const record = await readAppTour(owner);
+    if (!record || record.status === "completed" || record.status === "dismissed") return false;
+    // Only a registered first-use tour can resume; there is no replay bypass.
+    if (started === epoch) {
+      publish({ owner, page, step: record.step, phase: "offer" });
+      return true;
+    }
+    return false;
+  });
 }
-export function queueTutorialReplay(owner: string, page: TutorialPage) { queuedReplay = { owner, page }; }
-export async function consumeTutorialReplay(owner: string, page: TutorialPage) {
-  if (!queuedReplay || queuedReplay.owner !== owner || queuedReplay.page !== page) return false;
-  queuedReplay = null;
-  await startTutorial(owner, page, true);
-  return true;
+export function queueTutorialReplay(owner: string, page: TutorialPage) {
+  const normalized = owner.trim();
+  if (!normalized) throw new Error("Sign in before replaying a tutorial.");
+  replayRequest = { owner: normalized, page };
+  if (page === "app") suppressNextAutomaticTour();
 }
-export async function setTutorialStep(step: number) {
-  if (!tour.page) return;
-  const max = TUTORIALS[tour.page].length - 1;
-  if (step < 0) return;
-  if (step > max) { await finishTutorial("completed"); return; }
-  if (tour.owner) await AsyncStorage.setItem(key(ACTIVE_PREFIX, tour.owner) + "_" + tour.page, String(step));
-  publish({ ...tour, step });
+export function suppressNextAutomaticTour() { suppressAutomaticTour = true; }
+export function consumeAutomaticSuppression() {
+  const suppressed = suppressAutomaticTour;
+  suppressAutomaticTour = false;
+  return suppressed;
 }
-export async function finishTutorial(result: "completed" | "skipped") {
-  const { owner, page } = tour;
-  if (owner && page) await markTutorialFinished(owner, page, result);
-  if (owner && page) await AsyncStorage.removeItem(key(ACTIVE_PREFIX, owner) + "_" + page).catch(() => {});
-  publish({ owner, page: null, step: 0, replay: false });
+export async function consumeTutorialReplay(owner: string, currentPage: TutorialPage) {
+  const pending = replayRequest;
+  if (!pending || pending.owner !== owner.trim()) return false;
+  const entryPage = pending.page === "app" ? "home" : pending.page;
+  if (entryPage !== currentPage) return false;
+  replayRequest = null;
+  return startTutorial(owner, pending.page, true);
 }
-export function stopTutorial() { publish({ owner: null, page: null, step: 0, replay: false }); }
+export function beginAppTour() {
+  const current = tour, started = epoch;
+  return serialize(async () => {
+    if (!current.owner || current.page !== "app" || started !== epoch) return;
+    const owner = current.owner;
+    const step = current.step;
+    await persistAccountData(owner, () => AsyncStorage.setItem(appTourKey(owner), JSON.stringify({ status: "in_progress", step })));
+    if (started === epoch) publish({ ...current, step, phase: "steps" });
+  });
+}
+export function setTutorialStep(step: number) {
+  const current = tour, started = epoch;
+  return serialize(async () => {
+    if (!current.owner || !current.page || started !== epoch) return;
+    if (step < 0 || step >= TUTORIALS[current.page].length) return;
+    const owner = current.owner, page = current.page;
+    if (page === "app") await persistAccountData(owner, () => AsyncStorage.setItem(appTourKey(owner), JSON.stringify({ status: "in_progress", step })));
+    else await persistAccountData(owner, () => AsyncStorage.setItem(key(ACTIVE_PREFIX, owner) + "_" + page, String(step)));
+    if (started === epoch) publish({ ...current, step });
+  });
+}
+export function finishTutorial(result: "completed" | "skipped") {
+  const current = tour, started = epoch;
+  return serialize(async () => {
+    if (!current.owner || !current.page || started !== epoch) return;
+    await markTutorialFinished(current.owner, current.page, result);
+    if (started === epoch) publish({ ...current, page: result === "completed" && current.page === "app" ? "app" : null, phase: "complete" });
+  });
+}
+
+export function stopTutorial() {
+  epoch++;
+  replayRequest = null;
+  suppressAutomaticTour = false;
+  publish({ owner: null, page: null, step: 0, phase: "steps" });
+}
+export function stopTutorialForOwner(owner: string) {
+  if (tour.owner === owner) stopTutorial();
+  if (replayRequest?.owner === owner) replayRequest = null;
+}

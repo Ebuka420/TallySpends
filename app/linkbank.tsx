@@ -3,6 +3,7 @@ import { useRouter } from "expo-router";
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import SandboxNotice from "../components/SandboxNotice";
 import { useAppStore } from "../src/store";
 import { BankRequestError, bankBackend, createBankRequest, getBankSetupIssue, getMonoAuthCode, monoPublicKey } from "../src/banking/backend";
 import type { LinkedBankAccount } from "../src/banking/backend";
@@ -161,7 +162,7 @@ export default function LinkBankScreen() {
               <Text style={styles.buttonText}>{stage === "success" ? "Done" : confirmed.current ? "Refresh accounts" : uncertain ? "Check linked accounts" : busy ? "Continue linking" : "Try again"}</Text>
             </Pressable>
           )}
-          <Text style={[styles.helper, { color: theme.textSecondary }]}>Mono sandbox uses sample accounts and balances. This does not connect your real bank account. Use Mono's test bank details.</Text>
+          <SandboxNotice theme={theme} bank />
         </View>
         {savedAccounts.loading && <ActivityIndicator color={theme.accent} />}
         {savedAccounts.error && <Text accessibilityLiveRegion="polite" style={[styles.helper, { color: theme.textSecondary, marginBottom: 12 }]}>{savedAccounts.error}</Text>}

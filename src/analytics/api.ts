@@ -19,17 +19,17 @@ export interface FinancialHealth {
 export interface AnalyticsTotals {
   totalIncome: number;
   totalExpenses: number;
-  totalSavings: number;
+  totalSavings: number | null;
   incomeChangePercent: number;
   expenseChangePercent: number;
-  savingsChangePercent: number;
+  savingsChangePercent: number | null;
 }
 
 export interface AnalyticsTrendPoint {
   pointDate: string;
   income: number;
   expenses: number;
-  savings: number;
+  savings: number | null;
 }
 
 export interface AnalyticsCategorySummary {
@@ -84,6 +84,10 @@ function number(value: unknown, label: string, minimum = -Infinity, maximum = In
   if (typeof value !== "number" || !Number.isFinite(value) || value < minimum || value > maximum) throw new Error(`The analytics service returned an invalid ${label}.`);
   return value;
 }
+function optionalNumber(value: unknown, label: string, minimum = -Infinity, maximum = Infinity): number | null {
+  if (value === null || value === undefined) return null;
+  return number(value, label, minimum, maximum);
+}
 function integer(value: unknown, label: string, minimum = 0, maximum = Number.MAX_SAFE_INTEGER): number {
   const result = number(value, label, minimum, maximum);
   if (!Number.isSafeInteger(result)) throw new Error(`The analytics service returned an invalid ${label}.`);
@@ -125,12 +129,12 @@ export function decodeAnalytics(value: unknown): AnalyticsDashboard {
     totals: {
       totalIncome: number(totals.totalIncome, "income", 0),
       totalExpenses: number(totals.totalExpenses, "expenses", 0),
-      totalSavings: number(totals.totalSavings, "savings", 0),
+      totalSavings: optionalNumber(totals.totalSavings, "savings", 0),
       incomeChangePercent: number(totals.incomeChangePercent, "income change"),
       expenseChangePercent: number(totals.expenseChangePercent, "expense change"),
-      savingsChangePercent: number(totals.savingsChangePercent, "savings change"),
+      savingsChangePercent: optionalNumber(totals.savingsChangePercent, "savings change"),
     },
-    trendPoints: list(item.trendPoints).map(p => ({ pointDate: date(p.pointDate), income: number(p.income, "trend income", 0), expenses: number(p.expenses, "trend expenses", 0), savings: number(p.savings, "trend savings", 0) })),
+    trendPoints: list(item.trendPoints).map(p => ({ pointDate: date(p.pointDate), income: number(p.income, "trend income", 0), expenses: number(p.expenses, "trend expenses", 0), savings: optionalNumber(p.savings, "trend savings", 0) })),
     categorySummaries: list(item.categorySummaries).map(c => ({
       categoryId: integer(c.categoryId, "category ID"), categoryName: text(c.categoryName, "category name") || "Other",
       icon: text(c.icon, "category icon") || undefined, colorHex: text(c.colorHex, "category color") || undefined,

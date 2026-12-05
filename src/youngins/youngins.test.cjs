@@ -95,10 +95,12 @@ async function submitFixture(draft, notice, consent, key, request) {
   await assert.rejects(request("https://external.example/collect"));
 
   for (const status of [400, 401, 403, 404, 409, 422, 429, 500, 503]) {
+    await require("../session.ts").beginSession();
     const failing = createYounginsRequest(session, new AbortController().signal, async () => response({ message: "SECRET-NIN-ECHO", nin: draft.nin }, status));
     await assert.rejects(submitFixture(draft, notice, { accepted: true, noticeVersion: notice.version }, "error", failing), error => !error.message.includes("SECRET-NIN-ECHO") && !error.message.includes(draft.nin));
   }
   for (const status of [202, 204]) {
+    await require("../session.ts").beginSession();
     const pending = createYounginsRequest(session, new AbortController().signal, async () => status === 204 ? new Response(null, { status }) : response(receipt, status));
     await assert.rejects(submitFixture(draft, notice, { accepted: true, noticeVersion: notice.version }, "pending", pending), /not been confirmed/);
   }

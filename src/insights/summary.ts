@@ -105,7 +105,7 @@ export function spendingSummary(transactions: Transaction[], period: Period, now
     lastPoint: points[20]
   };
 }
-export function answerSpending(question: string, data: ReturnType<typeof spendingSummary>, availableNaira = 0) {
+export function answerSpending(question: string, data: ReturnType<typeof spendingSummary>, availableNaira: number | null = null) {
   const q = question.toLowerCase();
   const base = {
     query: question,
@@ -115,7 +115,8 @@ export function answerSpending(question: string, data: ReturnType<typeof spendin
   };
   const requested = q.match(/(?:₦\s*|(?:save|afford)\s+)([\d,]+(?:\.\d{1,2})?)(k)?/);
   const target = requested ? Math.round(Number(requested[1].replace(/,/g, "")) * (requested[2] ? 1000 : 1) * 100) : 0;
-  if (q.includes("afford")) return {
+  if (q.includes("afford") && availableNaira === null) return { ...base, summary: "Your wallet balance is unavailable. Refresh it before checking affordability.", actionableTip: "Recorded income minus expenses is not a wallet balance." };
+  if (q.includes("afford") && availableNaira !== null) return {
     ...base,
     summary: target ? `${currency(target)} ${target <= Math.round(availableNaira * 100) ? "fits within" : "exceeds"} your current available balance of ${currency(Math.round(availableNaira * 100))}.` : `Your available balance is ${currency(Math.round(availableNaira * 100))}.`,
     actionableTip: "Keep upcoming bills in mind before spending. Unrecorded commitments are not included."

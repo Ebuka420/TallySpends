@@ -6,8 +6,10 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useAppStore } from "../src/store";
 import { getProfileSnapshot } from "../src/profile/repository";
 import { changePassword } from "../src/security/api";
+import PasswordRecoveryForm from "../components/PasswordRecoveryForm";
 export default function PasswordSettings() {
-  const { theme, logout, login } = useAppStore(); const router = useRouter();
+  const { theme, logout, login, profileEmail } = useAppStore(); const router = useRouter();
+  const [recovering, setRecovering] = useState(false);
   const [current, setCurrent] = useState(""); const [next, setNext] = useState(""); const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false); const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null); const lock = useRef(false);
@@ -34,13 +36,15 @@ export default function PasswordSettings() {
   };
   return <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }}><KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
     <ScrollView contentContainerStyle={{ padding: 24, gap: 20 }} keyboardShouldPersistTaps="handled">
+      {recovering ? <PasswordRecoveryForm theme={theme} initialEmail={profileEmail} onCancel={() => setRecovering(false)} onSuccess={() => { void logout(); }} successLabel="Sign in with new password" /> : <>
       <Pressable disabled={busy} accessibilityRole="button" accessibilityLabel="Go back" onPress={() => router.back()}><Ionicons name="chevron-back" size={24} color={theme.textPrimary} /></Pressable>
       <Text style={{ fontSize: 25, fontWeight: "700", color: theme.textPrimary }}>Reset Password</Text>
       <Text style={{ color: theme.textSecondary, lineHeight: 21 }}>Enter your current password to choose a new one. You will sign in again after the change.</Text>
       {([{ label: "Current password", value: current, update: setCurrent }, { label: "New password", value: next, update: setNext }, { label: "Confirm new password", value: confirm, update: setConfirm }]).map(field => <TextInput key={field.label} accessibilityLabel={field.label} placeholder={field.label} placeholderTextColor={theme.textSecondary} value={field.value} onChangeText={field.update} secureTextEntry autoCapitalize="none" autoCorrect={false} editable={!busy} style={{ padding: 16, borderRadius: 16, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface, color: theme.textPrimary }} />)}
       {!!error && <Text accessibilityLiveRegion="polite" style={{ color: theme.danger }}>{error}</Text>}
       <Pressable accessibilityRole="button" disabled={busy} onPress={() => void submit()} style={{ padding: 17, alignItems: "center", backgroundColor: theme.accent, borderRadius: 16 }}><Text style={{ color: theme.background, fontWeight: "700" }}>{busy ? "Changing password…" : "Change password"}</Text></Pressable>
-      <Text style={{ color: theme.textSecondary, lineHeight: 21 }}>Forgot your account password? Email tallyspends@gmail.com for account recovery help. Automated email or OTP recovery is not available yet.</Text>
+      <Pressable accessibilityRole="button" disabled={busy} onPress={() => { setCurrent(""); setNext(""); setConfirm(""); setError(""); setRecovering(true); }}><Text style={{ color: theme.accent, lineHeight: 21 }}>Forgot your password? Request an email reset code</Text></Pressable>
+      </>}
     </ScrollView>
   </KeyboardAvoidingView></SafeAreaView>;
 }

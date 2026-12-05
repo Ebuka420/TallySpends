@@ -1,15 +1,23 @@
-import { readPendingSignup } from "../../src/security/signup";
+import { useRef } from "react";
+import { Alert } from "react-native";
 import { useRouter } from "expo-router";
 import PinScreen from "../../components/PinScreen";
-import { createPin } from "../../src/security/pin";
 import { ONBOARDING_THEME } from "../../src/onboarding/brand";
+import { useAppStore } from "../../src/store";
 export default function OnboardingPin() {
   const router = useRouter();
+  const { configureOnboardingPin, saveSetupStage } = useAppStore();
+  const canceling = useRef(false);
+  const cancel = () => {
+    if (canceling.current) return;
+    canceling.current = true;
+    void saveSetupStage("goals").catch(error => {
+      canceling.current = false;
+      Alert.alert("Couldn't go back", error instanceof Error ? error.message : "Please try again.");
+    });
+  };
   return <PinScreen theme={ONBOARDING_THEME} setup onboarding onSubmit={async pin => {
-    const pending = await readPendingSignup();
-    const email = pending?.email;
-    if (typeof email !== "string" || !email.trim()) throw new Error("Restart account setup to create your PIN.");
-    await createPin("email:" + email.trim().toLowerCase(), pin);
-    router.push("/onboarding/complete");
-  }} onCancel={() => router.back()} />;
+    await configureOnboardingPin(pin);
+    router.replace("/onboarding/complete");
+  }} onCancel={cancel} />;
 }

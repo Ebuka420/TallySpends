@@ -1,9 +1,9 @@
-﻿import { authenticated } from '../authenticated';
+import { authenticated } from '../authenticated';
 import { getProfileSnapshot } from '../profile/repository';
-import { fetchPlanning, saveBudget, savePlan, joinAjo } from './backend';
+import { fetchPlanning, saveBudget, savePlan, joinAjo, PlanningRejectedError } from './backend';
 import type { BudgetCommand, Transaction, Wallet } from './ledger';
 import type { PlanCommand } from './planning';
-import { createManualTransaction, manualCategories, manualMethods } from '../transactions/manual';
+import { deleteManualTransaction, updateManualTransaction, type ManualDraft, createManualTransaction, manualCategories, manualMethods } from '../transactions/manual';
 
 // Old local/demo records are preserved on disk but never used as backend data.
 export const planningStorageKey = (owner: string) => 'ts_planning_wallet_v2_' + encodeURIComponent(owner);
@@ -41,32 +41,43 @@ export async function loadWallet(_unused: Transaction[] = [], force = false): Pr
   const job = serial(() => refresh(started)); loading = job;
   try { return await job; } finally { if (loading === job) loading = null; }
 }
-async function mutate(id: string, action: (wallet: Wallet) => Promise<string | null>) {
+async function mutate(id: string, feature: "budget" | "savings" | "ajo", action: (wallet: Wallet) => Promise<string | null>) {
   const started = context();
   return serial(async () => {
     check(started);
     if (completed.has(id)) return completed.get(id)!;
     if (uncertain.has(id)) throw new Error('This save may already have reached the server. Refresh and check your records before creating another request.');
     if (!snapshot) throw new Error('Your plans are still loading. Please refresh.');
+    if (snapshot.planningErrors?.[feature]) throw new Error(snapshot.planningErrors[feature]);
     // These tracker APIs have no idempotency key. Never replay an uncertain create/contribution.
     uncertain.add(id);
     let createdId: string | null;
     try { createdId = await action(snapshot); check(started); }
-    catch (error) { loadedAt = 0; throw error; }
+    catch (error) {
+      loadedAt = 0;
+      if (error instanceof PlanningRejectedError) uncertain.delete(id);
+      else { try { await refresh(started); } catch { /* Preserve unknown outcome. */ } }
+      throw error;
+    }
     try {
       const wallet = await refresh(started);
+      if (wallet.planningErrors?.[feature]) throw new Error(wallet.planningErrors[feature]);
       const result = { wallet, createdId }; completed.set(id, result); uncertain.delete(id); return result;
     } catch { throw new Error('Saved on the server, but refresh failed. Refresh your plans to see the result; do not submit it again.'); }
   });
 }
 export async function runBudgetCommand(command: BudgetCommand, id: string) {
-  return (await mutate(id, async wallet => { await authenticated(request => saveBudget(request, wallet, command), wallet.userId); return null; })).wallet;
+  return (await mutate(id, "budget", async wallet => { if (wallet.planningErrors?.budget) throw new Error(wallet.planningErrors.budget); await authenticated(request => saveBudget(request, wallet, command), wallet.userId); return null; })).wallet;
 }
 export async function runPlanCommand(command: PlanCommand, id: string) {
-  return mutate(id, wallet => authenticated(request => savePlan(request, wallet, command), wallet.userId));
+  return mutate(id, command.type.includes("ajo") ? "ajo" : "savings", wallet => {
+    const error = command.type.includes('ajo') ? wallet.planningErrors?.ajo : wallet.planningErrors?.savings;
+    if (error) throw new Error(error);
+    return authenticated(request => savePlan(request, wallet, command), wallet.userId);
+  });
 }
 export async function joinAjoGroup(groupId: string, id: string) {
-  return mutate(id, async wallet => { await authenticated(request => joinAjo(request, groupId), wallet.userId); return groupId; });
+  return mutate(id, "ajo", async wallet => { if (wallet.planningErrors?.ajo) throw new Error(wallet.planningErrors.ajo); await authenticated(request => joinAjo(request, groupId), wallet.userId); return groupId; });
 }
 export async function saveWalletTransaction(tx: Transaction) {
   const started = context();
@@ -78,9 +89,13 @@ export async function saveWalletTransaction(tx: Transaction) {
   }, request), started.owner);
   check(started); return record;
 }
-export async function deleteWalletTransaction(_id: string) {
-  // The deployed contract exposes GET and PATCH, but no DELETE for transactions.
-  throw new Error('Deleting transactions is not available from the service. No record was removed.');
+export async function deleteWalletTransaction(id: string) {
+  const started = context();
+  await authenticated(request => deleteManualTransaction(id, request), started.owner); check(started);
+}
+export async function editWalletTransaction(id: string, draft: ManualDraft) {
+  const started = context();
+  const result = await authenticated(request => updateManualTransaction(id, draft, request), started.owner); check(started); return result;
 }
 export async function resetWallet(_unused: Transaction[] = []) { loadedAt = 0; return loadWallet([], true); }
 export const operationId = () => `plan-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;

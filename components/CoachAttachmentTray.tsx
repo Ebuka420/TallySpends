@@ -3,8 +3,9 @@ import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { getInfoAsync } from "expo-file-system/legacy";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Image, Linking, Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Image, Linking, Platform, ScrollView, Text, View } from "react-native";
 import { COACH_ATTACHMENT_LIMITS, COACH_ATTACHMENT_NOTICE, MAX_COACH_ATTACHMENTS, validateCoachAttachments, type AttachmentCandidate, type CoachAttachment } from "../src/coach/attachments";
+import { MotionDisclosure, MotionPressable as Pressable } from "../src/motion/Motion";
 import type { ThemePalette } from "../src/theme";
 
 export default function CoachAttachmentTray({ files, onChange, open, onClose, active, theme }: {
@@ -72,9 +73,9 @@ export default function CoachAttachmentTray({ files, onChange, open, onClose, ac
   }
 
   useEffect(() => { if (!active) { setPicking(false); setError(null); setCameraSettingsNeeded(false); } }, [active]);
-  if (!open && !files.length) return null;
-  return <View style={{ gap: 8, paddingBottom: 10 }}>
-    {open && <View style={{ backgroundColor: theme.surfaceSoft, borderColor: theme.border, borderWidth: 1, borderRadius: 16, padding: 12, gap: 10 }}>
+
+  return <View style={{ paddingBottom: open || files.length ? 10 : 0 }}>
+    <MotionDisclosure open={open} style={{ marginBottom: open && files.length ? 8 : 0 }}><View style={{ backgroundColor: theme.surfaceSoft, borderColor: theme.border, borderWidth: 1, borderRadius: 16, padding: 12, gap: 10 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
         <Text style={{ flex: 1, color: theme.textPrimary, fontWeight: "700" }}>Add attachments</Text>
         <Pressable accessibilityRole="button" accessibilityLabel="Close attachment menu" disabled={picking} onPress={onClose} hitSlop={10}>
@@ -95,9 +96,9 @@ export default function CoachAttachmentTray({ files, onChange, open, onClose, ac
       {cameraSettingsNeeded && <Pressable accessibilityRole="button" onPress={() => void Linking.openSettings().catch(() => setError("Open your device settings and allow camera access for TallySpends."))} style={{ minHeight: 44, justifyContent: "center" }}>
         <Text style={{ color: theme.accent, fontWeight: "700" }}>Open camera settings</Text>
       </Pressable>}
-    </View>}
+    </View></MotionDisclosure>
     {!!files.length && <>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8 }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 8 }} contentContainerStyle={{ gap: 8 }}>
         {files.map((file, index) => <View key={`${file.uri}:${index}`} style={{ width: 160, padding: 9, borderRadius: 12, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface, gap: 6 }}>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
             {file.mimeType.startsWith("image/") ? <Image source={{ uri: file.uri }} accessibilityLabel={file.name} style={{ width: 40, height: 40, borderRadius: 7 }} />

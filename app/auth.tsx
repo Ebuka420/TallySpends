@@ -1,13 +1,11 @@
+import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState, type ComponentRef } from "react";
 import {
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   Platform,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -19,12 +17,13 @@ import {
 import BrandMark from "../components/BrandMark";
 import AuthBackdrop, { AuthEntrance } from "../components/AuthBackdrop";
 import PasswordRecoveryForm from "../components/PasswordRecoveryForm";
-import { API_URL } from "../src/api";
-import { recoverLocalSession } from "../src/register";
-import { savePendingSignup } from "../src/security/signup";
+import { loginSession, registerSession } from "../src/register";
+import { clearPendingSignup } from "../src/security/signup";
+import { claimPersonalizationDraft, hasSavedPersonalization, loadPersonalization, savePersonalization } from "../src/onboarding/personalization";
+import { profileScope } from "../src/profile/model";
+import { readPin } from "../src/security/pin";
 import { useAppStore } from "../src/store";
-
-const LOCAL_USERS_KEY = "ts_registered_users";
+import { SIGNUP_HINTS, signupFieldErrors, type SignupField } from "../src/onboarding/signupValidation";
 
 export default function AuthScreen() {
   const router = useRouter();
@@ -33,11 +32,7 @@ export default function AuthScreen() {
   const [contentHeight, setContentHeight] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
 
-  const {
-    login,
-    theme,
-    themeMode,
-  } = useAppStore();
+  const { login, validateOnboardingSession, theme, themeMode } = useAppStore();
 
   const isDark = themeMode === "dark";
 
@@ -72,379 +67,92 @@ export default function AuthScreen() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [isPasswordVisible, setIsPasswordVisible] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [authError, setAuthError] = useState("");
   const [passwordRecovery, setPasswordRecovery] = useState(false);
-
+  const [touched, setTouched] = useState<Partial<Record<SignupField, boolean>>>({});
+  const [attemptedSignup, setAttemptedSignup] = useState(false);
+  const fieldRefs = useRef<Partial<Record<SignupField, ComponentRef<typeof TextInput> | null>>>({});
+  const signupValues = { fullName, tallyTag: signupUsername, phoneNumber, email, password, confirmPassword };
+  const fieldErrors = signupFieldErrors(signupValues);
+  const inputFeedback = (field: SignupField) => ({
+    ref: (node: ComponentRef<typeof TextInput> | null) => { fieldRefs.current[field] = node; },
+    onBlur: () => setTouched(current => ({ ...current, [field]: true })),
+    accessibilityLabel: field === "tallyTag" ? "TallyTag" : field === "fullName" ? "Full name" : field === "phoneNumber" ? "Phone number" : field === "confirmPassword" ? "Confirm password" : field === "email" && authMode === "login" ? "Email or TallyTag" : field === "email" ? "Email address" : "Password",
+  });
+  const fieldFeedback = (field: SignupField) => {
+    if (authMode !== "signup") return null;
+    const error = (attemptedSignup || touched[field] || signupValues[field].length > 0) ? fieldErrors[field] : undefined;
+    return <Text accessibilityLiveRegion="polite" style={{ color: error ? theme.danger : theme.textSecondary, fontSize: 12, lineHeight: 18, marginTop: -6, marginBottom: 12 }}>{error || SIGNUP_HINTS[field]}</Text>;
+  };
   const handleAuthAction = async () => {
     if (isLoading) return;
-
-    setIsLoading(true);
-
+    setAuthError("");
+    if (authMode === "signup") {
+      setAttemptedSignup(true);
+      const invalid = Object.keys(fieldErrors)[0] as SignupField | undefined;
+      if (invalid) { fieldRefs.current[invalid]?.focus(); setAuthError(fieldErrors[invalid] || "Check the highlighted details."); return; }
+    }
     const identifierTrimmed = email.trim().toLowerCase().replace(/^@+/, "");
-
-    const fullNameTrimmed = fullName.trim();
-    const phoneTrimmed = phoneNumber.trim();
-
-    const usernameTrimmed = signupUsername
-      .trim()
-      .replace(/^@+/, "")
-      .toLowerCase();
-
-    /*
-     * ============================================================
-     * BASIC VALIDATION
-     * ============================================================
-     */
-
     if (!identifierTrimmed || !password) {
-      Alert.alert(
-        "Input Error",
-        authMode === "login"
-          ? "Please enter your email or TallyTag and password."
-          : "Please enter your email and password.",
-      );
-
-      setIsLoading(false);
+      setAuthError(authMode === "login" ? "Enter your email or TallyTag and password." : "Enter your email and password.");
       return;
     }
-
-    /*
-     * ============================================================
-     * SIGNUP VALIDATION
-     * ============================================================
-     */
-
-    if (authMode === "signup") {
-      if (!fullNameTrimmed || !phoneTrimmed || !usernameTrimmed) {
-        Alert.alert(
-          "Input Error",
-          "Please fill in your Full Name, TallyTag, and Phone Number.",
-        );
-
-        setIsLoading(false);
-        return;
-      }
-
-      if (usernameTrimmed.length < 6) {
-        Alert.alert(
-          "Invalid TallyTag",
-          "Your TallyTag must be at least 6 characters long.",
-        );
-
-        setIsLoading(false);
-        return;
-      }
-
-      if (!/^[a-zA-Z0-9_.]+$/.test(usernameTrimmed)) {
-        Alert.alert(
-          "Invalid TallyTag",
-          "TallyTag can only contain letters, numbers, underscores, and periods.",
-        );
-
-        setIsLoading(false);
-        return;
-      }
-
-      if (password.length < 6) {
-        Alert.alert(
-          "Password Too Short",
-          "Password must be at least 6 characters long.",
-        );
-
-        setIsLoading(false);
-        return;
-      }
-
-      if (password !== confirmPassword) {
-        Alert.alert(
-          "Password Mismatch",
-          "Passwords do not match. Please verify your passwords.",
-        );
-
-        setIsLoading(false);
-        return;
-      }
-
-      if (!identifierTrimmed.includes("@")) {
-        Alert.alert("Invalid Email", "Please enter a valid email address.");
-
-        setIsLoading(false);
-        return;
-      }
-    }
-
-    /*
-     * ============================================================
-     * SIGNUP
-     *
-     * IMPORTANT:
-     * Do NOT call /api/auth/register here.
-     *
-     * The account should only be registered after onboarding is
-     * completed.
-     *
-     * We temporarily save the signup information locally so that
-     * the onboarding pages can use it later.
-     * ============================================================
-     */
-
-    if (authMode === "signup") {
-      try {
-        const pendingSignup = {
-          fullName: fullNameTrimmed,
-          tallyTag: usernameTrimmed,
+    setIsLoading(true);
+    try {
+      await clearPendingSignup();
+      if (authMode === "signup") {
+        const signup = {
+          fullName: fullName.trim(),
+          tallyTag: signupUsername.trim().replace(/^@+/, "").toLowerCase(),
+          phoneNumber: phoneNumber.trim(),
           email: identifierTrimmed,
           password,
-          phoneNumber: phoneTrimmed,
         };
-
-        await savePendingSignup(pendingSignup);
-
-        /*
-         * Clear the auth form because the data is now safely stored
-         * as pending signup information.
-         */
-        setFullName("");
-        setSignupUsername("");
-        setPhoneNumber("");
-        setEmail("");
-        setPassword("");
-        setConfirmPassword("");
-
-        setIsLoading(false);
-
-        /*
-         * Start the onboarding flow.
-         */
-        router.replace("/onboarding/goals");
-        return;
-      } catch (error: any) {
-        console.error("PENDING SIGNUP ERROR:", error);
-
-        Alert.alert(
-          "Signup Error",
-          "Unable to start your account setup. Please try again.",
-        );
-
-        setIsLoading(false);
+        const session = await registerSession(signup);
+        const user = {
+          userId: session.userId,
+          fullName: session.fullName || signup.fullName,
+          email: session.email || signup.email,
+          tallyTag: session.tallyTag || signup.tallyTag,
+          phoneNumber: session.phoneNumber || signup.phoneNumber,
+        };
+        const owner = profileScope(user);
+        if (!owner) throw new Error("The server didn't identify the new account. Please sign in to continue.");
+        await login(session.accessToken, session.refreshToken, user, { activate: false });
+        await validateOnboardingSession();
+        await claimPersonalizationDraft(user.email || signup.email, owner);
+        await savePersonalization(owner, { stage: "job", completed: false });
+        setPassword(""); setConfirmPassword("");
+        router.replace("/verify-email");
         return;
       }
-    }
 
-    /*
-     * ============================================================
-     * LOGIN
-     * ============================================================
-     */
-
-    let loggedInUser: {
-      userId?: number;
-      fullName: string;
-      tallyTag?: string;
-      email: string;
-      phoneNumber: string;
-    } | null = null;
-
-    /*
-     * ============================================================
-     * REMOTE BACKEND LOGIN
-     * ============================================================
-     */
-
-    if (API_URL) {
-      try {
-        const endpoint = "/api/auth/login";
-
-        /*
-         * IMPORTANT:
-         *
-         * Your Swagger backend expects:
-         *
-         * {
-         *   "emailOrTallyTag": "ebuka_99",
-         *   "password": "Vanbasten09!"
-         * }
-         *
-         * The previous code incorrectly sent:
-         *
-         * {
-         *   "email": "ebuka_99",
-         *   "password": "..."
-         * }
-         *
-         * That is why the backend returned:
-         *
-         * "Email or TallyTag is required."
-         */
-
-        const payload = {
-          emailOrTallyTag: identifierTrimmed,
-          password,
-        };
-
-        const controller = new AbortController();
-
-        const timeoutId = setTimeout(() => {
-          controller.abort();
-        }, 7000);
-
-        console.log("=================================");
-        console.log("AUTH REQUEST URL:", `${API_URL}${endpoint}`);
-        console.log("=================================");
-
-        const response = await fetch(`${API_URL}${endpoint}`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Accept: "application/json",
-          },
-          body: JSON.stringify(payload),
-          signal: controller.signal,
-        });
-
-        clearTimeout(timeoutId);
-
-        const responseText = await response.text();
-
-        let data: any = {};
-
-        if (responseText) {
-          try {
-            data = JSON.parse(responseText);
-          } catch {
-            // Never log raw authentication responses.
-          }
-        }
-
-        let recoveredLocalAccount = false;
-        if (!response.ok && response.status === 401) {
-          const localUsers = JSON.parse(await AsyncStorage.getItem(LOCAL_USERS_KEY) || "[]");
-          // Older onboarding created local accounts without a backend session.
-          const session = await recoverLocalSession(identifierTrimmed, password, localUsers);
-          if (session) {
-            data = session;
-            recoveredLocalAccount = true;
-          }
-        }
-
-        if (!response.ok && !recoveredLocalAccount) {
-          console.log("=================================");
-          console.log("AUTH API ERROR");
-          console.log("Status:", response.status);
-          console.log("=================================");
-
-          const backendValidationError =
-            data?.errors?.EmailOrTallyTag?.[0] ||
-            data?.errors?.emailOrTallyTag?.[0];
-
-          throw new Error(
-            backendValidationError ||
-              data?.message ||
-              data?.title ||
-              `Authentication failed (Status ${response.status})`,
-          );
-        }
-
-        /*
-         * Swagger response is directly shaped like:
-         *
-         * {
-         *   userId,
-         *   fullName,
-         *   email,
-         *   tallyTag,
-         *   accessToken,
-         *   refreshToken
-         * }
-         *
-         * It is NOT nested under data.user.
-         */
-
-        const userId =
-          typeof data.userId === "number" ? data.userId : undefined;
-
-        const returnedFullName =
-          data.fullName || identifierTrimmed.split("@")[0] || "User";
-
-        const returnedTallyTag =
-          data.tallyTag ||
-          (identifierTrimmed.includes("@") ? "" : identifierTrimmed);
-
-        const returnedEmail =
-          data.email ||
-          (identifierTrimmed.includes("@") ? identifierTrimmed : "");
-
-        const returnedPhoneNumber = data.phoneNumber || "";
-
-        loggedInUser = {
-          userId,
-          fullName: returnedFullName,
-          tallyTag: returnedTallyTag,
-          email: returnedEmail,
-          phoneNumber: returnedPhoneNumber,
-        };
-
-        /*
-         * Save authentication tokens.
-         */
-        console.log("LOGIN RESPONSE KEYS:", Object.keys(data));
-        console.log("HAS ACCESS TOKEN:", !!data.accessToken);
-        console.log("HAS TOKEN:", !!data.token);
-
-        const accessToken = data.accessToken || data.token;
-        if (typeof accessToken !== "string" || !accessToken.trim()) {
-          throw new Error("The server did not return an access token. Please try signing in again.");
-        }
-        await login(accessToken, data.refreshToken, {
-          userId,
-          fullName: returnedFullName,
-          email: returnedEmail,
-          tallyTag: returnedTallyTag,
-          phoneNumber: returnedPhoneNumber,
-        });
-
-        /*
-         * Login succeeded.
-         */
-
-        console.log("AUTH LOGIN SUCCESS");
-        console.log("USER:", loggedInUser);
-
-        setIsLoading(false);
-
-        router.replace("/(tabs)" as any);
-
-        return;
-      } catch (backendError: any) {
-        const errorMessage = backendError?.message || "";
-
-        /*
-         * If the server actually responded with 400/401/etc.,
-         * DO NOT silently fall back to fake/local login.
-         */
-
-        if (
-          errorMessage &&
-          !errorMessage.includes("Network") &&
-          !errorMessage.includes("abort") &&
-          !errorMessage.includes("Failed to fetch") &&
-          !errorMessage.includes("Network request failed")
-        ) {
-          Alert.alert("Authentication Error", errorMessage);
-
-          setIsLoading(false);
-          return;
-        }
-
-        /*
-         * Offline sign-in must never validate a cached account password.
-         */
-
-        Alert.alert("Connection unavailable", "Sign-in needs a connection to TallySpends. Your saved session can still be unlocked with your PIN.");
-        setIsLoading(false);
-        return;
+      const session = await loginSession(identifierTrimmed, password);
+      const user = {
+        userId: session.userId,
+        fullName: session.fullName || identifierTrimmed.split("@")[0] || "User",
+        email: session.email || (identifierTrimmed.includes("@") ? identifierTrimmed : ""),
+        tallyTag: session.tallyTag || (identifierTrimmed.includes("@") ? "" : identifierTrimmed),
+        phoneNumber: session.phoneNumber || "",
+      };
+      const owner = profileScope(user);
+      if (!owner) throw new Error("The server didn't identify your account. Please try again.");
+      await login(session.accessToken, session.refreshToken, user, { activate: false });
+      await validateOnboardingSession();
+      if (user.email) await claimPersonalizationDraft(user.email, owner);
+      let progress = await loadPersonalization(owner);
+      if (hasSavedPersonalization(owner) && !progress.completed && progress.stage === "pin" && await readPin(owner)) {
+        await savePersonalization(owner, { stage: "complete" });
+        progress = await loadPersonalization(owner);
       }
+      await login(undefined, undefined, undefined, { activate: true });
+      setPassword(""); setConfirmPassword("");
+      router.replace("/unlock");
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : "Couldn't complete authentication. Please try again.");
+    } finally {
+      setIsLoading(false);
     }
-
   };
 
   return (
@@ -599,7 +307,7 @@ export default function AuthScreen() {
                     style={styles.inputIcon}
                   />
 
-                  <TextInput
+                  <TextInput {...inputFeedback("fullName")}
                     style={[
                       styles.textInput,
                       {
@@ -614,6 +322,7 @@ export default function AuthScreen() {
                     onChangeText={setFullName}
                   />
                 </View>
+                {fieldFeedback("fullName")}
 
                 {/* TallyTag */}
                 <Text
@@ -647,7 +356,7 @@ export default function AuthScreen() {
                     @
                   </Text>
 
-                  <TextInput
+                  <TextInput {...inputFeedback("tallyTag")}
                     style={[
                       styles.textInput,
                       {
@@ -660,35 +369,12 @@ export default function AuthScreen() {
                     autoCorrect={false}
                     maxLength={30}
                     value={signupUsername}
-                    onChangeText={(text) =>
-                      setSignupUsername(
-                        text
-                          .replace(/^@+/, "")
-                          .replace(/[^a-zA-Z0-9_.]/g, "")
-                          .toLowerCase(),
-                      )
-                    }
+                    onChangeText={text => setSignupUsername(text.replace(/^@+/, "").toLowerCase())}
                   />
                 </View>
+                {fieldFeedback("tallyTag")}
 
-                <View style={styles.helperRow}>
-                  <Ionicons
-                    name="information-circle-outline"
-                    size={13}
-                    color={authColors.textSecondary}
-                  />
 
-                  <Text
-                    style={[
-                      styles.helperText,
-                      {
-                        color: authColors.textSecondary,
-                      },
-                    ]}
-                  >
-                    Your TallyTag must be at least 6 characters.
-                  </Text>
-                </View>
 
                 {/* Phone Number */}
                 <Text
@@ -718,7 +404,7 @@ export default function AuthScreen() {
                     style={styles.inputIcon}
                   />
 
-                  <TextInput
+                  <TextInput {...inputFeedback("phoneNumber")}
                     style={[
                       styles.textInput,
                       {
@@ -733,6 +419,7 @@ export default function AuthScreen() {
                     onChangeText={setPhoneNumber}
                   />
                 </View>
+                {fieldFeedback("phoneNumber")}
               </>
             )}
 
@@ -768,7 +455,7 @@ export default function AuthScreen() {
                 style={styles.inputIcon}
               />
 
-              <TextInput
+              <TextInput {...inputFeedback("email")}
                 style={[
                   styles.textInput,
                   {
@@ -790,6 +477,7 @@ export default function AuthScreen() {
                 onChangeText={setEmail}
               />
             </View>
+                {fieldFeedback("email")}
 
             {/* Password */}
             <Text
@@ -819,7 +507,7 @@ export default function AuthScreen() {
                 style={styles.inputIcon}
               />
 
-              <TextInput
+              <TextInput {...inputFeedback("password")}
                 style={[
                   styles.textInput,
                   {
@@ -846,6 +534,7 @@ export default function AuthScreen() {
                 />
               </TouchableOpacity>
             </View>
+                {fieldFeedback("password")}
 
             {authMode === "login" && <TouchableOpacity accessibilityRole="button" onPress={() => setPasswordRecovery(true)} style={{ alignSelf: "flex-end", paddingVertical: 8 }}>
               <Text style={{ color: authColors.accent, fontSize: 12, fontWeight: "600" }}>Forgot password?</Text>
@@ -881,7 +570,7 @@ export default function AuthScreen() {
                     style={styles.inputIcon}
                   />
 
-                  <TextInput
+                  <TextInput {...inputFeedback("confirmPassword")}
                     style={[
                       styles.textInput,
                       {
@@ -897,6 +586,7 @@ export default function AuthScreen() {
                     onChangeText={setConfirmPassword}
                   />
                 </View>
+                {fieldFeedback("confirmPassword")}
               </>
             )}
 
@@ -928,6 +618,7 @@ export default function AuthScreen() {
                 </Text>
               )}
             </TouchableOpacity>
+            {!!authError && <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={{ color: theme.danger, fontSize: 13, lineHeight: 19, marginTop: 12, textAlign: "center" }}>{authError}</Text>}
             </AuthEntrance>}
           </ScrollView>
         </View>

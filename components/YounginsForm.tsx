@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
-import DateTimePicker from "@react-native-community/datetimepicker";
+import ScrollingDatePicker from "./ScrollingDatePicker";
 import React, { useState } from "react";
-import { Platform, Pressable, Text, TextInput, View } from "react-native";
+import { Pressable, Text, TextInput, View } from "react-native";
 import { BudgetCopy, ui } from "./BudgetUI";
 import { RELATIONSHIPS, dateOnly, isDateOnly, type FieldErrors, type YounginsDraft } from "../src/youngins/model";
 import type { ThemeMode, ThemePalette } from "../src/theme";
@@ -36,17 +36,9 @@ export default function YounginsForm({ draft, errors, onChange, onBlur, disabled
         <Text style={{ color: draft.dateOfBirth ? theme.textPrimary : theme.textSecondary, flex: 1 }}>{draft.dateOfBirth || "Select date of birth"}</Text>
         <Ionicons name="calendar-outline" size={20} color={theme.textSecondary} />
       </Pressable>
-      {dateOpen && <View>
-        <DateTimePicker value={pickerDate} mode="date" maximumDate={new Date()} display={Platform.OS === "ios" ? "spinner" : "default"}
-          themeVariant={themeMode} textColor={theme.textPrimary} accentColor={theme.accent}
-          onChange={(event, date) => {
-            if (Platform.OS !== "ios") setDateOpen(false);
-            if (event.type === "set" && date) { setPickerDate(date); onChange("dateOfBirth", dateOnly(date)); }
-          }} />
-        {Platform.OS === "ios" && <Pressable accessibilityRole="button" onPress={() => {
-          onChange("dateOfBirth", dateOnly(pickerDate)); setDateOpen(false);
-        }} style={{ padding: 12, alignSelf: "flex-end" }}><Text style={{ color: theme.textPrimary, fontWeight: "700" }}>Done</Text></Pressable>}
-      </View>}
+      <ScrollingDatePicker visible={dateOpen} value={pickerDate} title="Date of birth" theme={theme}
+        maximumDate={new Date()} onClose={() => setDateOpen(false)}
+        onChange={date => { setPickerDate(date); onChange("dateOfBirth", dateOnly(date)); }} />
       {error("dateOfBirth")}
       </View>
     </>}

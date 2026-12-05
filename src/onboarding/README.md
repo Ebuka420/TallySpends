@@ -4,15 +4,22 @@ Both product introduction (including Replay Introduction) and post-signup setup
 now use the fixed light Aurora Violet brand in brand.ts, independent of selected
 themes or Light/Dark/System preferences. This does not change saved app settings.
 Background atmosphere, logo gradients and motion also use this fixed identity.
-Goals, employment, PIN and completion share the introduction's visual language;
+Employment, goals, PIN and completion share the introduction's visual language;
 form content scrolls while Continue/Get Started remains outside entrance effects.
-The onboarding folder has a nested layout under the root's existing signup guard.
+The onboarding folder has a nested layout under the root's authenticated-session guard.
 Failed preference writes remain actionable and cannot advance setup.
-If the backend rejects signup during completion, field-level validation errors
-identify the signup fields to check before retrying.
+Login and registration authenticate with the backend on the auth screen before
+account setup is available. New registrations keep their backend session while
+verifying email and completing setup, but onboarding routes require confirmed
+email status. Passwords are never saved in onboarding state. Onboarding progress
+is stored locally under the account scope; each preference write and completion
+confirms the active backend session.
+The current API contract has no onboarding-status or preference-persistence
+endpoint. The six-digit PIN is stored in SecureStore for that account.
 
 Verify a fresh install sees introduction before auth, skip/complete stays saved,
-then signup proceeds goals > employment > six-digit PIN > completion. Test with
+then signup proceeds email verification > employment > goals > six-digit PIN >
+completion > dashboard > first-time tutorial. Test with
 large text and a small phone. Replay Introduction should look the same after
 changing any theme or appearance; reduce-motion disables optional ambient motion.
 Run brand.test.cjs, intro.test.cjs and completion.test.cjs for the brand boundary,
@@ -61,12 +68,17 @@ authentication destination is selected. A completed direct intro link redirects
 to login; Android Back cannot return to it after leaving.
 
 Get Started replaces the route with `/auth?mode=signup`. Skip and “I already have
-an account” use `/auth?mode=login`. `app/auth.tsx` only reads that initial mode;
-its registration, login requests, validation, token handling, and account setup
-remain unchanged. Goals, employment, secure six-digit PIN setup and “You're all
-set” remain in the existing onboarding folder. Android Back moves to the previous
-introduction page; at the first page it uses normal OS back behavior. An incomplete
-visit is not marked as skipped just because the app closes.
+an account” use `/auth?mode=login`. `app/auth.tsx` validates and submits login or
+registration immediately, handles backend errors on that page, and establishes
+the returned session before routing. New users verify email before employment,
+goals, secure six-digit PIN setup and “You're all set.” Returning users with
+explicitly saved incomplete setup unlock first and resume its saved stage;
+completed users go to the dashboard. A signup restarted before PIN creation
+resumes its saved stage without opening protected app screens; existing PINs
+still require the normal app unlock. Root route guards require a valid backend
+session and confirmed email for onboarding. Android Back moves to the
+previous introduction page; at the first page it uses normal OS back behavior.
+An incomplete visit is not marked as skipped just because the app closes.
 
 Safe-area-aware controls have at least 44-point targets. Main text follows system
 font size and pages can scroll vertically at large text sizes or short heights.

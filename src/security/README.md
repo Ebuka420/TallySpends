@@ -1,5 +1,13 @@
 # App access and confirmation
 
+For the current password-reset/email audit, see [Automated email frontend integration](EMAIL_INTEGRATION.md).
+Forgot-password and reset-password are now connected through the existing backend
+routes from sign-in, PIN recovery and Password Settings. The shared recovery form
+has persisted resend cooldowns, duplicate-request protection, server retry timing
+and explicit error/uncertain-result states. Email verification and email preferences
+still require confirmed backend contracts; historical deferrals below are superseded
+by that audit where they discuss account-password recovery.
+
 Returning sessions restore authenticated routing from the existing token/profile
 store and enter `/unlock`, never the sign-up form. The root Stack stays mounted;
 Expo Router guards expose only unlock while locked and remove authenticated

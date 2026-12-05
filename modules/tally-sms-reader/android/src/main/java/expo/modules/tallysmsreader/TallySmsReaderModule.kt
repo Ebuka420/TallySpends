@@ -9,20 +9,25 @@ import org.json.JSONObject
 class TallySmsReaderModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("TallySmsReader")
+    Constants("apiVersion" to 2)
 
-    AsyncFunction("configure") { enabled: Boolean, consentAccepted: Boolean, senders: List<String> ->
+    AsyncFunction("configure") { enabled: Boolean, consentAccepted: Boolean, senders: List<String>, owner: String ->
+      synchronized(TallySmsQueue) {
       val context = requireNotNull(appContext.reactContext)
       val normalized = senders.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.take(30)
       val prefs = context.getSharedPreferences(TallySmsReceiver.PREFS, Context.MODE_PRIVATE)
-      prefs.edit().putBoolean("enabled", enabled && consentAccepted && normalized.isNotEmpty())
-        .putBoolean("consent", consentAccepted).putString("senders", JSONArray(normalized).toString()).apply()
-      if (!consentAccepted || !enabled) TallySmsQueue.clear(context)
+      val ownerChanged = prefs.getString("owner", "") != owner
+      check(prefs.edit().putString("owner", owner).putBoolean("enabled", enabled && consentAccepted && owner.isNotBlank() && normalized.isNotEmpty())
+        .putBoolean("consent", consentAccepted).putString("senders", JSONArray(normalized).toString()).commit()) { "Could not save SMS consent" }
+      if (ownerChanged || !consentAccepted || !enabled) TallySmsQueue.clear(context)
+      }
     }
 
-    AsyncFunction("readPending") {
+    AsyncFunction("readPending") { owner: String ->
+      synchronized(TallySmsQueue) {
       val context = requireNotNull(appContext.reactContext)
       val prefs = context.getSharedPreferences(TallySmsReceiver.PREFS, Context.MODE_PRIVATE)
-      if (!prefs.getBoolean("enabled", false) || !prefs.getBoolean("consent", false)) emptyList<Map<String, String>>() else {
+      if (owner.isBlank() || prefs.getString("owner", "") != owner || !prefs.getBoolean("enabled", false) || !prefs.getBoolean("consent", false)) emptyList<Map<String, String>>() else {
         val queue = TallySmsQueue.read(context)
         val now = System.currentTimeMillis()
         val output = mutableListOf<Map<String, String>>()
@@ -30,8 +35,9 @@ class TallySmsReaderModule : Module() {
         var expired = 0
         for (index in 0 until queue.length()) {
           val encrypted = queue.getString(index)
-          val decrypted = runCatching { JSONObject(TallySmsCrypto.decrypt(encrypted)) }.getOrNull() ?: continue
-          if (now - decrypted.optLong("queuedAt", now) > MAX_AGE_MS) { expired++; continue }
+          val decrypted = runCatching { JSONObject(TallySmsCrypto.decrypt(encrypted)) }.getOrNull()
+          if (decrypted == null) { expired++; continue }
+          if (decrypted.optString("owner") != owner || now - decrypted.optLong("queuedAt", 0) > MAX_AGE_MS) { expired++; continue }
           retained.put(encrypted)
           output.add(mapOf("id" to decrypted.optString("id"), "sender" to decrypted.optString("sender"),
             "body" to decrypted.optString("body"), "receivedAt" to decrypted.optString("receivedAt")))
@@ -42,11 +48,14 @@ class TallySmsReaderModule : Module() {
         }
         output
       }
+      }
     }
 
-    AsyncFunction("acknowledge") { ids: List<String> ->
+    AsyncFunction("acknowledge") { ids: List<String>, owner: String ->
+      synchronized(TallySmsQueue) {
       val context = requireNotNull(appContext.reactContext)
       val prefs = context.getSharedPreferences(TallySmsReceiver.PREFS, Context.MODE_PRIVATE)
+      check(owner.isNotBlank() && prefs.getString("owner", "") == owner) { "SMS account changed" }
       val ack = ids.toSet()
       val current = TallySmsQueue.read(context)
       val next = JSONArray()
@@ -57,23 +66,44 @@ class TallySmsReaderModule : Module() {
         if (decoded.optString("id") !in ack && now - decoded.optLong("queuedAt", now) <= MAX_AGE_MS) next.put(encrypted)
       }
       TallySmsQueue.write(context, next)
+      }
     }
 
     AsyncFunction("clearPending") {
-      TallySmsQueue.clear(requireNotNull(appContext.reactContext))
+      synchronized(TallySmsQueue) { TallySmsQueue.clear(requireNotNull(appContext.reactContext)) }
+    }
+
+    AsyncFunction("clearOwner") { owner: String ->
+      synchronized(TallySmsQueue) {
+        val context = requireNotNull(appContext.reactContext)
+        val prefs = context.getSharedPreferences(TallySmsReceiver.PREFS, Context.MODE_PRIVATE)
+        if (owner.isBlank() || prefs.getString("owner", "") != owner) {
+          false
+        } else {
+          TallySmsQueue.clear(context)
+          check(prefs.edit().remove("owner").remove("enabled").remove("consent").remove("senders").commit()) {
+            "Could not clear SMS account settings"
+          }
+          true
+        }
+      }
     }
 
     AsyncFunction("pendingCount") {
+      synchronized(TallySmsQueue) {
       val context = requireNotNull(appContext.reactContext)
       val prefs = context.getSharedPreferences(TallySmsReceiver.PREFS, Context.MODE_PRIVATE)
       if (!prefs.getBoolean("enabled", false) || !prefs.getBoolean("consent", false)) 0
       else TallySmsQueue.read(context).length()
+      }
     }
 
     AsyncFunction("queueStatus") {
+      synchronized(TallySmsQueue) {
       val context = requireNotNull(appContext.reactContext)
       val prefs = context.getSharedPreferences(TallySmsReceiver.PREFS, Context.MODE_PRIVATE)
       mapOf("pending" to TallySmsQueue.read(context).length(), "notQueued" to prefs.getInt("dropped", 0))
+      }
     }
   }
 

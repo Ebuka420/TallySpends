@@ -35,7 +35,27 @@ export function createProfileRequest(session: ProfileSession, signal: AbortSigna
       if (path === "/api/users/me/avatar") throw new Error("Photo upload couldn't be confirmed. Refresh your profile before retrying. Check your connection if the profile also fails to load.");
       throw new Error("Couldn't connect to profile services. Check your connection and try again.");
     }
-    if (response.status !== 200) throw new Error(response.status === 401 ? "Your session has expired. Sign in again." : response.status === 413 ? "This photo is too large. Choose a smaller image." : response.status === 415 ? "The server doesn't accept this photo format. Try a JPEG or PNG image." : response.status >= 500 ? "Profile services are temporarily unavailable. Please try again later." : response.status === 400 ? "The server couldn't accept this profile change. Check the details and try again." : "Couldn't save or load your profile. Please try again.");
+    if (response.status !== 200) {
+      let data: unknown = null;
+      try { data = await response.clone().json(); } catch { /* Use a safe fallback. */ }
+      const obj = data && typeof data === "object" ? data as Record<string, unknown> : {};
+      const code = typeof obj.code === "string" ? obj.code : "";
+      const serverMessage = typeof obj.message === "string" ? obj.message : "";
+      if (path === "/api/users/me/avatar") {
+        const avatarErrors: Record<string, string> = {
+          no_file: "Choose a photo before uploading.",
+          file_too_large: "This photo is too large. Choose an image smaller than 5 MB.",
+          unsupported_type: "The server doesn't accept this photo format. Try a JPEG, PNG or WEBP image.",
+          invalid_image: "This file isn't a valid image.",
+          image_too_large: "This photo is too large or has invalid dimensions.",
+          upload_unavailable: "Photo upload is temporarily unavailable. Please try again later.",
+        };
+        throw new Error(avatarErrors[code] || serverMessage || (response.status === 413 ? "This photo is too large. Choose an image smaller than 5 MB." : "Couldn't upload your photo. Please try again."));
+      }
+      if (code === "invalid_avatar_url") throw new Error(serverMessage || "The profile photo URL isn't accepted by the server.");
+      if (code === "invalid_currency") throw new Error(serverMessage || "Default currency must be a three-letter currency code.");
+      throw new Error(response.status === 401 ? "Your session has expired. Sign in again." : response.status === 413 ? "This photo is too large. Choose a smaller image." : response.status === 415 ? "The server doesn't accept this photo format. Try a JPEG, PNG or WEBP image." : response.status >= 500 ? "Profile services are temporarily unavailable. Please try again later." : response.status === 400 ? (serverMessage || "The server couldn't accept this profile change. Check the details and try again.") : "Couldn't save or load your profile. Please try again.");
+    }
     const value = await response.json().catch(() => null);
     if (value?.success === false || ["pending", "failed", "error"].includes(String(value?.status || "").toLowerCase())) throw new Error("The backend hasn't confirmed this profile request. Please try again later.");
     return value as unknown;

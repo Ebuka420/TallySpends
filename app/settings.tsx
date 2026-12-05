@@ -1,3 +1,5 @@
+import BackButton from "../components/BackButton";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { useThemeTokens } from "../src/ThemeExperience";
 import { Ionicons } from "@expo/vector-icons";
 import Constants from "expo-constants";
@@ -5,7 +7,6 @@ import { useRouter } from "expo-router";
 import React from "react";
 import {
     Alert,
-    SafeAreaView,
     ScrollView,
     StyleSheet,
     Text,
@@ -14,17 +15,10 @@ import {
   } from "react-native";
 import { useAppStore } from "../src/store";
 import { getProfileSnapshot } from "../src/profile/repository";
-import { queueTutorialReplay, type TutorialPage } from "../src/coach/tutorials";
-
-const APP_TUTORIALS: { page: TutorialPage; title: string; route: string }[] = [
-  { page: "home", title: "Home Tutorial", route: "/(tabs)" },
-  { page: "expenses", title: "Expenses Tutorial", route: "/(tabs)/expenses" },
-  { page: "budget", title: "Budget Tutorial", route: "/(tabs)/budget" },
-  { page: "analytics", title: "Analytics Tutorial", route: "/(tabs)/analytics" },
-  { page: "profile", title: "Profile Tutorial", route: "/profile" },
-];
-
+import { queueTutorialReplay } from "../src/coach/tutorials";
 const SETTINGS_ITEMS = [
+  { id: "automatic-tracking", title: "Automatic tracking", subtitle: "Bank SMS consent and synchronization", icon: "chatbox-outline", route: "/automatic-tracking" },
+  { id: "personalization", title: "Your goals", subtitle: "Update your preferences on this device", icon: "compass-outline", route: "/personalization" },
   {
     id: "login",
     title: "Login Settings",
@@ -76,8 +70,6 @@ export default function SettingsScreen() {
   const theme = useThemeTokens();
   const styles = getStyles(theme);
 
-
-
   const handleLogout = () => {
     Alert.alert("Log out", "You’ll be returned to the sign-in flow.", [
       { text: "Cancel", style: "cancel" },
@@ -103,13 +95,7 @@ export default function SettingsScreen() {
       <View
         style={[styles.headerContainer, { backgroundColor: theme.background }]}
       >
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={() => router.back()}
-          activeOpacity={0.7}
-        >
-          <Ionicons name="chevron-back" size={24} color={theme.textPrimary} />
-        </TouchableOpacity>
+        <BackButton color={theme.textPrimary} />
         <Text style={[styles.headerTitle, { color: theme.textPrimary }]}>Settings</Text>
         <View style={styles.headerSpacer} />
       </View>
@@ -118,23 +104,6 @@ export default function SettingsScreen() {
         contentContainerStyle={styles.scrollListContainer}
         showsVerticalScrollIndicator={false}
       >
-        <View
-          style={[
-            styles.heroCard,
-            { backgroundColor: theme.surface, borderColor: theme.border },
-          ]}
-        >
-          <View style={[styles.heroIconCircle, { backgroundColor: theme.accentSoft }]}>
-            <Ionicons name="options-outline" size={22} color={theme.accent} />
-          </View>
-          <View style={styles.heroTextWrap}>
-            <Text style={[styles.heroTitle, { color: theme.textPrimary }]}>Make TallySpends yours</Text>
-            <Text style={[styles.heroSubtitle, { color: theme.textSecondary }]}>
-              Tweak the details that make the app feel calm, useful, and truly
-              personal.
-            </Text>
-          </View>
-        </View>
 
         {SETTINGS_ITEMS.map((item) => (
           <TouchableOpacity
@@ -163,22 +132,33 @@ export default function SettingsScreen() {
           </TouchableOpacity>
         ))}
 
-        <Text style={{ color: theme.textSecondary, fontSize: 11, fontWeight: "800", letterSpacing: 1, marginTop: 16, marginBottom: 10 }}>APP TUTORIALS</Text>
-        <Text style={{ color: theme.textSecondary, fontSize: 12, lineHeight: 18, marginBottom: 12 }}>Replay a guide any time. New-user tours are otherwise shown only to accounts created after this feature is enabled.</Text>
-        {APP_TUTORIALS.map((tutorial) => (
-          <TouchableOpacity key={tutorial.page} style={[styles.menuCardRow, { backgroundColor: theme.surface }]} activeOpacity={0.9}
-            accessibilityRole="button" accessibilityLabel={`Replay ${tutorial.title}`}
-            onPress={() => {
-              const owner = getProfileSnapshot().scope;
-              if (!owner) { Alert.alert("Profile unavailable", "Your account is still loading. Please try again."); return; }
-              queueTutorialReplay(owner, tutorial.page);
-              router.push(tutorial.route as any);
-            }}>
-            <View style={[styles.iconCircleWrapper, { backgroundColor: theme.accentSoft }]}><Ionicons name="play-circle-outline" size={22} color={theme.accent} /></View>
-            <View style={styles.textDetailsColumn}><Text style={[styles.itemTitleText, { color: theme.textPrimary }]}>{tutorial.title}</Text><Text style={[styles.itemSubtitleText, { color: theme.textSecondary }]}>Walk through this section with Smart Coach</Text></View>
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Replay app tour"
+          style={[styles.menuCardRow, { backgroundColor: theme.surface }]}
+          activeOpacity={0.9}
+          onPress={() => {
+            const owner = getProfileSnapshot().scope;
+            if (!owner) {
+              Alert.alert("Sign in required", "Sign in before replaying the app tour.");
+              return;
+            }
+            queueTutorialReplay(owner, "app");
+            router.replace("/(tabs)" as never);
+          }}
+        >
+          <View style={[styles.iconCircleWrapper, { backgroundColor: theme.accentSoft }]}>
+            <Ionicons name="help-circle-outline" size={22} color={theme.accent} />
+          </View>
+          <View style={styles.textDetailsColumn}>
+            <Text style={[styles.itemTitleText, { color: theme.textPrimary }]}>Replay app tour</Text>
+            <Text style={[styles.itemSubtitleText, { color: theme.textSecondary }]}>Take a guided look around TallySpends</Text>
+          </View>
+          <View style={styles.rightActionWrapper}>
             <Ionicons name="chevron-forward" size={18} color={theme.textSecondary} />
-          </TouchableOpacity>
-        ))}
+          </View>
+        </TouchableOpacity>
+
         <TouchableOpacity
           style={[styles.actionCard, styles.secondaryActionCard, { backgroundColor: theme.surface }]}
           activeOpacity={0.85}
@@ -186,6 +166,11 @@ export default function SettingsScreen() {
         >
           <Ionicons name="log-out-outline" size={18} color={theme.accent} />
           <Text style={[styles.actionCardText, { color: theme.accent }]}>Log Out</Text>
+        </TouchableOpacity>
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Delete account" onPress={() => router.push("/delete-account")}
+          style={{ minHeight: 48, alignItems: "center", justifyContent: "center", marginTop: 12, gap: 4 }}>
+          <Text style={{ color: theme.danger, fontSize: 13 }}>Delete account</Text>
+          <Text style={{ color: theme.textSecondary, fontSize: 11 }}>Account closure and personal data</Text>
         </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>
@@ -206,10 +191,7 @@ const getStyles = (theme: import("../src/theme").ThemePalette) => StyleSheet.cre
     paddingBottom: 16,
     backgroundColor: theme.surfaceSoft,
   },
-  backButton: {
-    padding: 4,
-  },
-  headerTitle: {
+  headerTitle: { flexShrink: 1, textAlign: "center",
     fontSize: 20,
     fontWeight: "700",
     color: "#1C1C1E",
@@ -220,53 +202,6 @@ const getStyles = (theme: import("../src/theme").ThemePalette) => StyleSheet.cre
   scrollListContainer: {
     paddingHorizontal: 20,
     paddingBottom: 32,
-  },
-  heroCard: {
-    flexDirection: "row",
-    backgroundColor: theme.surface,
-    borderRadius: 20,
-    padding: 16,
-    marginBottom: 20,
-    shadowColor: theme.shadow,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 1,
-  },
-  heroIconCircle: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    alignItems: "center",
-    justifyContent: "center",
-    marginRight: 12,
-  },
-  heroTextWrap: {
-    flex: 1,
-  },
-  heroBadge: {
-    alignSelf: "flex-start",
-    borderRadius: 999,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    marginBottom: 8,
-  },
-  heroBadgeText: {
-    fontSize: 11,
-    fontWeight: "700",
-    letterSpacing: 0.4,
-    textTransform: "uppercase",
-  },
-  heroTitle: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: "#1C1C1E",
-    marginBottom: 4,
-  },
-  heroSubtitle: {
-    fontSize: 12.5,
-    color: theme.textSecondary,
-    lineHeight: 18,
   },
   menuCardRow: {
     flexDirection: "row",
@@ -326,10 +261,6 @@ const getStyles = (theme: import("../src/theme").ThemePalette) => StyleSheet.cre
     shadowRadius: 8,
     elevation: 1,
   },
-  dangerCard: {
-    borderWidth: 1,
-    borderColor: "#F7DAD9",
-  },
   secondaryActionCard: {
     marginBottom: 12,
   },
@@ -339,13 +270,5 @@ const getStyles = (theme: import("../src/theme").ThemePalette) => StyleSheet.cre
     fontWeight: "600",
     color: theme.accent,
   },
-  actionCardTextDanger: {
-    marginLeft: 8,
-    fontSize: 15,
-    fontWeight: "600",
-    color: "#C0392B",
-  },
 });
-
-
 

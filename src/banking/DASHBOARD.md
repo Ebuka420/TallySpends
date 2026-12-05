@@ -2,9 +2,9 @@
 
 The balance section is now a responsive debit-account carousel, approximately
 91% of screen width with a small left inset and a thin next-account peek. The
-first card is always TallySpends. It uses the existing logo, a predominantly white
-light-theme surface, faint purple curves, a decorative chip and the existing
-currency formatting/privacy toggle. Dark mode uses the existing dark surface.
+first card is always TallySpends. It uses the existing logo, the selected theme's
+hero surface, faint decorative curves, a decorative chip and the existing
+currency formatting/privacy toggle. Both appearances follow the selected theme.
 The monthly percentage/arrow is removed. Deposit, Withdraw and Transfer keep
 their routes and payment behavior, with 46px circles and generous touch areas.
 
@@ -55,11 +55,7 @@ is removed, the overview becomes active. Failed refreshes retain account identit
 but discard stale balance/transaction fields and offer a retry. Requests are
 cancelled on blur/unmount and time out after 15 seconds.
 
-**The existing overview balance is a local demo-wallet calculation, not a live
-backend consolidated balance.** Its amount/definition is preserved, but the card
-explicitly says “Local demo overview”. Bank balances are never added to this
-wallet or summed to create a fabricated consolidated balance. A wallet that has
-not loaded shows unavailable rather than a fabricated zero.
+The overview reads the backend wallet balance and remains visible while loading or after a failed request. It is labelled as a sandbox wallet, never a consolidated bank balance. Missing data shows a loading/unavailable label and failures offer a retry; bank balances are never summed into it. Home retains both linked and disconnected backend account records, matching Linked accounts. Disconnected records show their status without stale balances or activity.
 
 The optional bank adapter fields currently supported are:
 

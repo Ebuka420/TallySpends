@@ -1,5 +1,5 @@
 /**
- * TallySpends Receipt OCR Parser Unit Test Suite
+ * TallySpends Receipt OCR Parser Fixtures
  * 
  * Verifies real-world test cases across:
  * - Nigerian Supermarket Tax Invoices (SPAR, Shoprite)

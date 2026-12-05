@@ -3,17 +3,17 @@ import * as Haptics from "expo-haptics";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, BackHandler, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import Animated, { clamp, interpolateColor, runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
+import Animated, { cancelAnimation, clamp, interpolateColor, runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { actionOffset, COACH_ACTIONS, COACH_BUTTON, hoveredAction, type CoachAction } from "../src/coach/menu";
+import { actionOffset, coachRestingTop, COACH_ACTIONS, COACH_BUTTON, hoveredAction, type CoachAction } from "../src/coach/menu";
+import { useHomeStage, useMotionReduced } from "../src/motion/Motion";
+import { MOTION } from "../src/motion/tokens";
 import type { ThemePalette } from "../src/theme";
-const spring = {
-  damping: 18,
-  stiffness: 270,
-  mass: 0.65
-};
-const haptic = () => {
-  Haptics.selectionAsync().catch(() => {});
+const spring = MOTION.spring;
+const haptic = (kind: "selection" | "open" | "commit" = "selection") => {
+  const feedback = kind === "selection" ? Haptics.selectionAsync()
+    : Haptics.impactAsync(kind === "open" ? Haptics.ImpactFeedbackStyle.Medium : Haptics.ImpactFeedbackStyle.Light);
+  void feedback.catch(() => {});
 };
 export function CoachActionMenu({
   theme,
@@ -31,6 +31,8 @@ export function CoachActionMenu({
     height
   } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  const reduced = useMotionReduced();
+  const entrance = useHomeStage("coach", "scale");
   const [open, setOpen] = useState(false);
   const [positionReady, setPositionReady] = useState(false);
   const positionInitialized = useRef(false);
@@ -44,6 +46,12 @@ export function CoachActionMenu({
   const hovered = useSharedValue(-1),
     expanded = useSharedValue(false);
   const dragging = useSharedValue(false);
+  useEffect(() => {
+    if (reduced) {
+      cancelAnimation(progress); cancelAnimation(pressed);
+      progress.set(expanded.value ? 1 : 0); pressed.set(1);
+    }
+  }, [reduced, progress, pressed, expanded]);
   const minY = insets.top + 26;
   const maxY = Math.max(minY, height - COACH_BUTTON - insets.bottom - 72);
   useEffect(() => {
@@ -53,7 +61,7 @@ export function CoachActionMenu({
     if (width <= COACH_BUTTON + 40 || height <= minY + COACH_BUTTON + 72) return;
     if (!positionInitialized.current) {
       x.value = width - COACH_BUTTON - 20;
-      y.value = height - COACH_BUTTON - Math.max(100, insets.bottom + 80);
+      y.value = coachRestingTop(height, COACH_BUTTON, insets.bottom, minY);
       positionInitialized.current = true;
       setPositionReady(true);
       return;
@@ -61,7 +69,6 @@ export function CoachActionMenu({
     x.value = clamp(x.value, 20, width - COACH_BUTTON - 20);
     y.value = clamp(y.value, minY, maxY);
   }, [width, height, minY, maxY, x, y]);
-  useEffect(() => { if (positionReady) onTutorialPosition?.(x.value, y.value); }, [positionReady, onTutorialPosition, x, y]);
   useEffect(() => {
     if (positionReady) onTutorialPosition?.(x.value, y.value);
   }, [positionReady, onTutorialPosition, x, y]);
@@ -73,25 +80,23 @@ export function CoachActionMenu({
   const close = useCallback(() => {
     expanded.value = false;
     hovered.value = -1;
-    progress.value = withTiming(0, {
-      duration: 160
-    });
-    pressed.value = withSpring(1, spring);
+    progress.value = reduced ? 0 : withTiming(0, { duration: MOTION.duration.fast });
+    pressed.value = reduced ? 1 : withSpring(1, spring);
     setOpen(false);
-  }, [expanded, hovered, progress, pressed]);
+  }, [expanded, hovered, progress, pressed, reduced]);
   const publishPosition = useCallback((left: number, top: number) => { onTutorialPosition?.(left, top); }, [onTutorialPosition]);
   const show = () => {
     "worklet";
 
     expanded.value = true;
     hovered.value = -1;
-    progress.value = withSpring(1, spring);
+    progress.value = reduced ? 1 : withSpring(1, spring);
+    runOnJS(haptic)("open");
     runOnJS(setOpen)(true);
-    runOnJS(haptic)();
   };
   const choose = useCallback((action: CoachAction) => {
     close();
-    haptic();
+    haptic("commit");
     onAction(action);
   }, [close, onAction]);
   useEffect(() => {
@@ -106,7 +111,7 @@ export function CoachActionMenu({
     dragging.value = false;
     startX.value = x.value;
     startY.value = y.value;
-    pressed.value = withSpring(.92, spring);
+    pressed.value = reduced ? 1 : withSpring(MOTION.scale.press, spring);
   }).onStart(() => {
     dragging.value = true;
   }).onUpdate(event => {
@@ -114,7 +119,7 @@ export function CoachActionMenu({
       const next = hoveredAction(event.absoluteX - x.value - COACH_BUTTON / 2, event.absoluteY - y.value - COACH_BUTTON / 2, x.value + COACH_BUTTON / 2 > width / 2, y.value < minY + 155);
       if (next !== hovered.value) {
         hovered.value = next;
-        if (next >= 0) runOnJS(haptic)();
+        if (next >= 0) runOnJS(haptic)("selection");
       }
     } else {
       x.value = clamp(startX.value + event.translationX, 20, width - COACH_BUTTON - 20);
@@ -126,12 +131,12 @@ export function CoachActionMenu({
       if (index >= 0) runOnJS(choose)(COACH_ACTIONS[index].id);else runOnJS(close)();
     } else {
       const snappedX = x.value + COACH_BUTTON / 2 < width / 2 ? 20 : width - COACH_BUTTON - 20;
-      x.value = withSpring(snappedX, spring);
+      x.value = reduced ? snappedX : withSpring(snappedX, spring);
       runOnJS(publishPosition)(snappedX, y.value);
-      runOnJS(haptic)();
+      runOnJS(haptic)("commit");
     }
   }).onFinalize((_event, success) => {
-    pressed.value = withSpring(1, spring);
+    pressed.value = reduced ? 1 : withSpring(1, spring);
     if (!success && dragging.value && expanded.value) runOnJS(close)();
     dragging.value = false;
   });
@@ -161,13 +166,13 @@ export function CoachActionMenu({
   const sparkle = useAnimatedStyle(() => ({
     opacity: 1 - clamp(progress.value, 0, 1),
     transform: [{
-      rotate: `${progress.value * -45}deg`
+      rotate: `${reduced ? 0 : progress.value * -45}deg`
     }]
   }));
   const cross = useAnimatedStyle(() => ({
     opacity: clamp(progress.value, 0, 1),
     transform: [{
-      rotate: `${(1 - progress.value) * 45}deg`
+      rotate: `${reduced ? 0 : (1 - progress.value) * 45}deg`
     }]
   }));
   const labelPosition = useAnimatedStyle(() => ({
@@ -192,7 +197,7 @@ export function CoachActionMenu({
         {COACH_ACTIONS.map((action, index) => <ActionButton key={action.id} index={index} x={x} y={y} width={width} minY={minY} progress={progress} hovered={hovered} theme={theme} dark={dark} onPress={() => choose(action.id)} />)}
       </View>
       <Animated.View style={[s.anchor, anchor]} pointerEvents="box-none">
-      <GestureDetector gesture={gesture}>
+      <Animated.View style={entrance}><GestureDetector gesture={gesture}>
         <Animated.View accessible accessibilityRole="button" accessibilityLabel="Smart Coach" accessibilityHint="Tap to chat. Hold for calculator, expenses and receipt scanning. Drag to move." accessibilityState={{
             expanded: open
           }} accessibilityActions={[{
@@ -203,12 +208,12 @@ export function CoachActionMenu({
             label: "Show actions"
           }]} onAccessibilityAction={event => event.nativeEvent.actionName === "longpress" ? show() : choose("coach")} style={[s.master, master, {
             backgroundColor: theme.accent,
-            shadowColor: theme.accent
+            shadowColor: theme.textPrimary
           }]}>
-          <Animated.View style={[s.iconLayer, sparkle]}><Ionicons name="sparkles" size={25} color={theme.onAccent} /></Animated.View>
-          <Animated.View style={[s.iconLayer, cross]}><Ionicons name="close" size={26} color={theme.onAccent} /></Animated.View>
+          <Animated.View style={[s.iconLayer, sparkle]}><Ionicons name="sparkles" size={27} color={theme.onAccent} /></Animated.View>
+          <Animated.View style={[s.iconLayer, cross]}><Ionicons name="close" size={28} color={theme.onAccent} /></Animated.View>
         </Animated.View>
-      </GestureDetector>
+      </GestureDetector></Animated.View>
       {screenReader && !open && <Pressable accessibilityRole="button" accessibilityLabel="Show Smart Coach actions" onPress={show} style={[s.accessibleMore, {
           backgroundColor: theme.surface
         }]}><Ionicons name="ellipsis-horizontal" size={18} color={theme.textPrimary} /></Pressable>}
@@ -227,13 +232,14 @@ function ActionLabel({
   title: string;
   subtitle: string;
 }) {
+  const reduced = useMotionReduced();
   const animated = useAnimatedStyle(() => ({
     opacity: withTiming(hovered.value === index ? 1 : 0, {
-      duration: 100
+      duration: reduced ? 0 : MOTION.duration.fast
     }),
     transform: [{
       translateY: withTiming(hovered.value === index ? 0 : 6, {
-        duration: 130
+        duration: reduced ? 0 : MOTION.duration.fast
       })
     }]
   }));
@@ -262,10 +268,11 @@ function ActionButton({
   dark: boolean;
   onPress: () => void;
 }) {
+  const reduced = useMotionReduced();
   const action = COACH_ACTIONS[index];
   const animated = useAnimatedStyle(() => {
     const offset = actionOffset(index, x.value + COACH_BUTTON / 2 > width / 2, y.value < minY + 155);
-    const p = clamp((progress.value - index * .04) / (1 - index * .04), 0, 1.06);
+    const p = clamp((progress.value - index * .04) / (1 - index * .04), 0, 1);
     return {
       opacity: clamp(p * 2, 0, 1),
       transform: [{
@@ -273,7 +280,7 @@ function ActionButton({
       }, {
         translateY: y.value + offset.y * p
       }, {
-        scale: withSpring((hovered.value === index ? 1.2 : hovered.value >= 0 ? .94 : 1) * Math.max(.2, p), spring)
+        scale: reduced ? 1 : withSpring((hovered.value === index ? 1.04 : hovered.value >= 0 ? .98 : 1) * Math.max(.94, p), spring)
       }],
       backgroundColor: interpolateColor(hovered.value === index ? 1 : 0, [0, 1], [theme.surface, theme.accent])
     };
@@ -287,7 +294,7 @@ function ActionButton({
   return <Animated.View style={[s.action, animated]}>
     <Pressable accessibilityRole="button" accessibilityLabel={action.label} onPress={onPress} onPressIn={() => {
       hovered.value = index;
-      haptic();
+      haptic("selection");
     }} onPressOut={() => {
       hovered.value = -1;
     }} onHoverIn={() => {

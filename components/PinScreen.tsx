@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { ActivityIndicator, Animated, AppState, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useReducedMotion } from "./AuthBackdrop";
@@ -7,6 +7,9 @@ import type { ThemePalette } from "../src/theme";
 import { SetupBackground } from "./onboarding/SetupFrame";
 import { StatusBar } from "expo-status-bar";
 import PasswordRecoveryForm from "./PasswordRecoveryForm";
+import { MotionReveal } from "../src/motion/Motion";
+import { AUTH_STAGES } from "../src/motion/tokens";
+import { useLaunchPresentation } from "../src/startup/LaunchPresentation";
 
 export default function PinScreen({ theme, setup = false, transfer = false, biometric = false, onboarding = false, accountEmail = "", onBiometric, onSubmit, onRecover, onCancel, onSignOut }: {
   theme: ThemePalette; setup?: boolean; transfer?: boolean; biometric?: boolean; onboarding?: boolean;
@@ -24,7 +27,11 @@ export default function PinScreen({ theme, setup = false, transfer = false, biom
   const [error, setError] = useState("");
   const locked = useRef(false);
   const reduced = useReducedMotion();
-  const [entrance] = useState(() => new Animated.Value(0));
+  const { revealed, onMarkLayout } = useLaunchPresentation();
+  const mark = useRef<ComponentRef<typeof View>>(null);
+  const measureMark = () => mark.current?.measureInWindow((x, y, width) => {
+    if ([x, y, width].every(Number.isFinite) && width > 0) onMarkLayout?.({ x, y, size: width });
+  });
   const [shake] = useState(() => new Animated.Value(0));
   useEffect(() => {
     const listener = AppState.addEventListener("change", state => {
@@ -32,12 +39,6 @@ export default function PinScreen({ theme, setup = false, transfer = false, biom
     });
     return () => listener.remove();
   }, []);
-  useEffect(() => {
-    if (reduced === null) return;
-    if (reduced) { entrance.setValue(1); return; }
-    const animation = Animated.spring(entrance, { toValue: 1, friction: 7, useNativeDriver: true });
-    animation.start(); return () => animation.stop();
-  }, [reduced, entrance]);
   const fail = (message: string) => {
     setError(message); setPin("");
     if (!reduced) Animated.sequence([-9, 9, -6, 6, 0].map(toValue => Animated.timing(shake, { toValue, duration: 65, useNativeDriver: true }))).start();
@@ -65,16 +66,18 @@ export default function PinScreen({ theme, setup = false, transfer = false, biom
       }} successLabel="Continue to PIN recovery" />
     </ScrollView>
   </SafeAreaView>;
-  return <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }}>
+  return <SafeAreaView onLayout={measureMark} style={{ flex: 1, backgroundColor: theme.background }}>
     {onboarding && <><StatusBar style="dark" /><SetupBackground step={3} /></>}
     <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
       {onboarding && <Text style={[s.brand, { color: theme.textSecondary, textAlign: "center" }]}>SETUP 3 OF 4</Text>}
-      <Animated.View style={{ alignItems: "center", gap: 18, opacity: entrance, transform: [{ translateY: entrance.interpolate({ inputRange: [0, 1], outputRange: [24, 0] }) }] }}>
-        <View style={s.mark}><Image source={require("../assets/images/splash-mark-dark.png")} resizeMode="contain" accessibilityLabel="TallySpends logo" style={{ width: 64, height: 64, tintColor: theme.accent }} /></View>
+      <View style={{ alignItems: "center", gap: 18 }}>
+        <MotionReveal visible={revealed} distance={0} delay={AUTH_STAGES.identity}><View style={s.mark}><View ref={mark} collapsable={false} onLayout={measureMark} style={{ width: 64, height: 64 }}><Image source={require("../assets/images/splash-mark-dark.png")} resizeMode="contain" accessibilityLabel="TallySpends logo" style={{ width: 64, height: 64, tintColor: theme.accent }} /></View></View></MotionReveal>
+        <MotionReveal visible={revealed} delay={AUTH_STAGES.heading} style={{ alignItems: "center", gap: 18 }}>
         <Text style={[s.brand, { color: theme.accent }]}>TALLYSPENDS</Text>
         <Text style={[s.title, { color: theme.textPrimary }]}>{recovery ? "Forgot your PIN?" : setup || reset ? first ? "Confirm your PIN" : "Create your PIN" : transfer ? "Confirm it's you" : "Welcome back"}</Text>
         <Text style={[s.copy, { color: theme.textSecondary }]}>{recovery ? "Verify your account password to set a new six-digit app PIN." : setup || reset ? "Choose a six-digit PIN. You'll use it to unlock TallySpends on this device and confirm transfers." : transfer ? "Use your PIN or enabled biometrics to confirm this action." : "Enter your six-digit PIN to unlock your account."}</Text>
-      </Animated.View>
+        </MotionReveal>
+      </View>
       {recovery ? <View style={{ gap: 16 }}>
         <TextInput accessibilityLabel="Account password" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" autoCorrect={false} textContentType="password" editable={!busy}
           placeholder="Account password" placeholderTextColor={theme.textSecondary} style={[s.password, { backgroundColor: theme.surface, color: theme.textPrimary, borderColor: theme.border }]} />
@@ -84,16 +87,16 @@ export default function PinScreen({ theme, setup = false, transfer = false, biom
         <Pressable disabled={busy} onPress={() => { setRecovery(false); setPassword(""); setError(""); }}><Text style={[s.copy, { color: theme.accent }]}>Back to PIN</Text></Pressable>
         <Pressable accessibilityRole="button" disabled={busy} onPress={() => { setRecoverAccountPassword(true); setPassword(""); setError(""); }}><Text style={[s.copy, { color: theme.accent, fontWeight: "600" }]}>Forgot account password?</Text></Pressable>
       </View> : <>
-        <Animated.View accessible accessibilityLabel={`${pin.length} of 6 PIN digits entered`} style={[s.dots, { transform: [{ translateX: shake }] }]}>
+        <MotionReveal visible={revealed} delay={AUTH_STAGES.indicators}><Animated.View accessible accessibilityLabel={`${pin.length} of 6 PIN digits entered`} style={[s.dots, { transform: [{ translateX: shake }] }]}>
           {Array.from({ length: 6 }, (_, index) => <View key={index} style={[s.dot, { borderColor: theme.accent, backgroundColor: pin.length > index ? theme.accent : "transparent" }]} />)}
-        </Animated.View>
-        <View style={s.keypad}>{["1", "2", "3", "4", "5", "6", "7", "8", "9", "bio", "0", "delete"].map(value => <Pressable key={value} accessibilityRole="button"
+        </Animated.View></MotionReveal>
+        <MotionReveal visible={revealed} delay={AUTH_STAGES.keypad} style={s.keypad}>{["1", "2", "3", "4", "5", "6", "7", "8", "9", "bio", "0", "delete"].map(value => <Pressable key={value} accessibilityRole="button"
           accessibilityLabel={value === "delete" ? "Delete last digit" : value === "bio" ? "Use Face ID or fingerprint" : value}
           disabled={busy || (value === "bio" && (!biometric || setup || reset))}
           onPress={() => value === "delete" ? setPin(pin.slice(0, -1)) : value === "bio" ? void run(async () => { await onBiometric?.(); }) : submit((pin + value).slice(0, 6))}
           style={({ pressed }) => [s.key, { backgroundColor: pressed ? theme.accentSoft : "transparent" }]}>
           {value === "delete" ? <Ionicons name="backspace-outline" size={25} color={theme.textPrimary} /> : value === "bio" ? biometric && !setup && !reset && <Ionicons name="finger-print" size={29} color={theme.accent} /> : <Text style={{ color: theme.textPrimary, fontSize: 28, fontWeight: "500" }}>{value}</Text>}
-        </Pressable>)}</View>
+        </Pressable>)}</MotionReveal>
         {!setup && !reset && onRecover && <Pressable accessibilityRole="button" disabled={busy} onPress={() => { setRecovery(true); setPin(""); setError(""); }}><Text style={[s.copy, { color: theme.accent, fontWeight: "600" }]}>Forgot PIN?</Text></Pressable>}
         {(setup || reset) && !!first && <Pressable disabled={busy} onPress={() => { setFirst(""); setPin(""); }}><Text style={[s.copy, { color: theme.accent }]}>Choose a different PIN</Text></Pressable>}
       </>}

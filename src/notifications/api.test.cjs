@@ -33,6 +33,7 @@ const signal = new AbortController().signal;
   assert.equal(attempts[2].init.headers.Authorization, "Bearer new");
   assert.equal(attempts[0].init.body, attempts[2].init.body);
   for (const status of [202, 204, 400, 401, 403, 404, 429, 500]) {
+    await require("../session.ts").beginSession();
     await assert.rejects(registerPushToken(token, session, signal, async () => new Response(null, { status })));
   }
   await assert.rejects(registerPushToken(token, session, signal, async () => new Response(JSON.stringify({ success: false }))));

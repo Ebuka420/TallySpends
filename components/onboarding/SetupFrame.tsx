@@ -1,3 +1,4 @@
+import BackButton from "../BackButton";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "expo-router";
 import { StatusBar } from "expo-status-bar";
@@ -27,9 +28,9 @@ export function SetupBackground({ step }: { step: number }) {
   return <AnimatedBackground progress={progress} {...motion} />;
 }
 
-export default function SetupFrame({ step, eyebrow, title, description, visual, children, button, onContinue, disabled = false, busy = false, error, onBack }: {
-  step: number; eyebrow: string; title: string; description: string; visual: number; children?: ReactNode;
-  button: string; onContinue: () => void; disabled?: boolean; busy?: boolean; error?: string; onBack?: () => void;
+export default function SetupFrame({ step, eyebrow, title, description, visual, children, button, onContinue, disabled = false, busy = false, error, onBack, onSkip, totalSteps = 4 }: {
+  step: number; totalSteps?: number; eyebrow: string; title: string; description: string; visual: number; children?: ReactNode;
+  button: string; onContinue: () => void; disabled?: boolean; busy?: boolean; error?: string; onBack?: () => void; onSkip?: () => void;
 }) {
   const { width, height } = useWindowDimensions();
   const motion = useSetupMotion();
@@ -38,8 +39,8 @@ export default function SetupFrame({ step, eyebrow, title, description, visual, 
   return <SafeAreaView style={s.screen}>
     <StatusBar style="dark" />
     <SetupBackground step={step} />
-    <View style={s.header}><View style={s.brand}><BrandMark size={23} palette={theme} /><Text style={s.brandName}>TallySpends</Text></View><Text style={s.step}>SETUP {step} OF 4</Text></View>
-    <View style={s.progress} accessibilityLabel={`Account setup, step ${step} of 4`}>{[1, 2, 3, 4].map(value => <View key={value} style={[s.segment, { backgroundColor: value <= step ? theme.accent : theme.border }]} />)}</View>
+    <View style={s.header}><View style={s.brand}>{onBack && <BackButton color={theme.textPrimary} onPress={onBack} disabled={busy} />}<BrandMark size={23} palette={theme} /><Text style={s.brandName}>TallySpends</Text></View><Text style={s.step}>SETUP {step} OF {totalSteps}</Text></View>
+    <View style={s.progress} accessibilityLabel={`Account setup, step ${step} of ${totalSteps}`}>{Array.from({ length: totalSteps }, (_, index) => index + 1).map(value => <View key={value} style={[s.segment, { backgroundColor: value <= step ? theme.accent : theme.border }]} />)}</View>
     <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
       <View style={{ height: visualHeight, alignItems: "center", justifyContent: "center" }} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"><View style={{ width: 320, height: 310, transform: [{ scale }] }}><OnboardingVisual index={visual} {...motion} /></View></View>
       <OnboardingReveal order={0}><Text style={s.eyebrow}>{eyebrow}</Text></OnboardingReveal>
@@ -52,7 +53,8 @@ export default function SetupFrame({ step, eyebrow, title, description, visual, 
       <Pressable accessibilityRole="button" accessibilityState={{ disabled: disabled || busy, busy }} disabled={disabled || busy} onPress={onContinue} style={({ pressed }) => [s.button, { opacity: disabled || busy ? .5 : pressed ? .85 : 1 }]}>
         {busy && <ActivityIndicator color={theme.onAccent} />}<Text style={s.buttonText}>{button}</Text>{!busy && <Ionicons name="arrow-forward" size={19} color={theme.onAccent} />}
       </Pressable>
-      {onBack && <Pressable accessibilityRole="button" disabled={busy} onPress={onBack} style={s.back}><Text style={s.backText}>Back</Text></Pressable>}
+      {onSkip && <Pressable accessibilityRole="button" disabled={busy || disabled} onPress={onSkip} style={s.back}><Text style={s.backText}>Skip for now</Text></Pressable>}
+
     </View>
   </SafeAreaView>;
 }

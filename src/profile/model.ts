@@ -3,10 +3,10 @@ import { formatAddress, parseAddress, type ProfileAddress } from "./address";
 export type Profile = {
   fullName: string; phoneNumber: string; email: string; tallyTag: string;
   avatarUrl: string | null; gender: string; dob: string; address: string;
-  addressDetails: ProfileAddress | null;
+   addressDetails: ProfileAddress | null; defaultCurrency: string;
   paymentId?: string | null;
 };
-export const emptyProfile: Profile = { fullName: "", phoneNumber: "", email: "", tallyTag: "", avatarUrl: null, gender: "", dob: "", address: "", addressDetails: null };
+export const emptyProfile: Profile = { fullName: "", phoneNumber: "", email: "", tallyTag: "", avatarUrl: null, gender: "", dob: "", address: "", addressDetails: null, defaultCurrency: "" };
 export type ProfileUser = { userId?: number | string; fullName?: string; email?: string; tallyTag?: string; phoneNumber?: string; avatarUrl?: string | null };
 export function profileScope(user: ProfileUser | null): string | null {
   if (user?.userId !== undefined && String(user.userId).trim()) return "id:" + String(user.userId);
@@ -28,6 +28,10 @@ export function parseProfile(value: unknown): Partial<Profile> {
       : result.addressDetails ? formatAddress(result.addressDetails) : "";
   }
   if (typeof input.tallyTag === "string") result.tallyTag = input.tallyTag.replace(/^@+/, "").trim();
+  if (typeof input.defaultCurrency === "string") {
+    const currency = input.defaultCurrency.trim().toUpperCase();
+    result.defaultCurrency = /^[A-Z]{3}$/.test(currency) ? currency : "";
+  }
   if (input.avatarUrl === null || input.avatarUrl === "") result.avatarUrl = null;
   else if (typeof input.avatarUrl === "string") {
     try { const url = new URL(input.avatarUrl); if (url.protocol !== "https:" || url.username || url.password) throw new Error(); result.avatarUrl = url.href; }

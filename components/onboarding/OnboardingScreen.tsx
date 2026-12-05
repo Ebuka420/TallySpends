@@ -60,7 +60,7 @@ function Page({ index, selected, width, visualHeight, motion, reduced, progress,
     </View>
   </ScrollView>;
 }
-export default function OnboardingScreen({ preview = false }: { preview?: boolean }) {
+export default function OnboardingScreen() {
   const c = useIntroColors(); const s = getStyles(c);
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -109,54 +109,51 @@ export default function OnboardingScreen({ preview = false }: { preview?: boolea
     if (submission.current) return;
     submission.current = true; setBusy(true); setError("");
     try {
-      if (!preview) await completeIntro();
+      await completeIntro();
       if (!reduced && alive.current) await new Promise<void>(resolve => {
         exit.set(withTiming(0, { duration: 180 }, () => { scheduleOnRN(resolve); }));
       });
       if (alive.current) {
-        if (preview) {
-          if (router.canGoBack()) router.back();
-          else router.replace("/(tabs)");
-        } else router.replace(introAuthRoute(mode));
+        router.replace(introAuthRoute(mode));
       }
     }
     catch (e) { if (alive.current) setError(e instanceof Error ? e.message : "Couldn't continue. Please try again."); }
     finally { submission.current = false; if (alive.current) setBusy(false); }
   };
   useEffect(() => {
-    if (!preview && status.seen && !submission.current) router.replace(introAuthRoute("login"));
-  }, [preview, status.seen, router]);
+    if (status.seen && !submission.current) router.replace(introAuthRoute("login"));
+  }, [status.seen, router]);
   const brand = useAnimatedStyle(() => ({ opacity: interpolate(progress.value, [0, 0.75], [0, 1], Extrapolation.CLAMP) }));
   const button = useAnimatedStyle(() => ({ transform: [{ scale: press.value }] }));
   const leaving = useAnimatedStyle(() => ({ opacity: exit.value }));
   const available = height - insets.top - Math.max(insets.bottom, 12) - 56 - 174;
   const visualHeight = Math.max(120, Math.min(340, available - (fontScale > 1.3 ? 310 : 245)));
   const motion = focused && foreground;
-  if (reducedSetting === null || (!preview && status.seen && !busy)) return <View style={s.screen}><StatusBar style={c.mode === "dark" ? "light" : "dark"} /></View>;
+  if (reducedSetting === null || (status.seen && !busy)) return <View style={s.screen}><StatusBar style={c.mode === "dark" ? "light" : "dark"} /></View>;
   return <View style={s.screen}>
     <StatusBar style={c.mode === "dark" ? "light" : "dark"} />
     <AnimatedBackground progress={progress} active={motion} reduced={reduced} />
     <Animated.View style={[s.safe, { paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 12) }, leaving]}>
       <View style={s.header}>
         <Animated.View style={[s.brand, brand]} accessible={false}><BrandMark size={23} palette={ONBOARDING_THEME} /><Text style={s.brandName}>TallySpends</Text></Animated.View>
-        <Pressable accessibilityRole="button" accessibilityLabel={preview ? "Close introduction preview" : "Skip introduction and sign in"} disabled={busy} onPress={() => void finish("login")} style={s.skip}><Text style={s.skipText}>{preview ? "Close" : "Skip"}</Text></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={"Skip introduction and sign in"} disabled={busy} onPress={() => void finish("login")} style={s.skip}><Text style={s.skipText}>{"Skip"}</Text></Pressable>
       </View>
       <Animated.ScrollView ref={pager} horizontal pagingEnabled bounces={false} scrollEnabled={!busy} directionalLockEnabled showsHorizontalScrollIndicator={false} onScroll={scroll} scrollEventThrottle={16} style={{ flex: 1 }}>
         {INTRO_PAGES.map((page, i) => <Page key={page.label} index={i} selected={index} width={width} visualHeight={visualHeight} motion={motion} reduced={reduced} progress={progress} fontScale={fontScale} />)}
       </Animated.ScrollView>
       <View style={s.footer}>
         <View style={s.progress} accessibilityLabel={`Introduction ${index + 1} of 4`}>{INTRO_PAGES.map((page, i) => <ProgressDot key={page.label} index={i} progress={progress} selected={index === i} onPress={() => go(i)} />)}</View>
-        {!!(error || (!preview && status.error)) && <Text accessibilityLiveRegion="polite" style={s.error}>{error || status.error}</Text>}
-        <Animated.View style={button}><Pressable accessibilityRole="button" accessibilityLabel={index === 3 ? (preview ? "Done. Return to app." : "Get Started. Create an account.") : "Next introduction"} accessibilityState={{ disabled: busy, busy }} disabled={busy}
+        {!!(error || (status.error)) && <Text accessibilityLiveRegion="polite" style={s.error}>{error || status.error}</Text>}
+        <Animated.View style={button}><Pressable accessibilityRole="button" accessibilityLabel={index === 3 ? "Get Started. Create an account." : "Next introduction"} accessibilityState={{ disabled: busy, busy }} disabled={busy}
           onPressIn={() => { if (!reduced) press.set(withTiming(0.985, { duration: 100 })); }}
           onPressOut={() => { press.set(reduced ? 1 : withSpring(1, { damping: 24, stiffness: 220 })); }}
           onPress={() => {
             if (index === 3) void finish("signup");
             else { if (!reduced) void Haptics.selectionAsync().catch(() => {}); go(index + 1); }
           }} style={s.primary}>
-          {busy ? <ActivityIndicator color={c.brand} /> : <><Animated.Text key={index === 3 ? "start" : "next"} entering={reduced ? undefined : FadeIn.duration(160)} exiting={reduced ? undefined : FadeOut.duration(100)} style={s.primaryText}>{index === 3 ? (preview ? "Done" : "Get Started") : "Next"}</Animated.Text><Ionicons name="arrow-forward" size={19} color={c.brand} /></>}
+          {busy ? <ActivityIndicator color={c.brand} /> : <><Animated.Text key={index === 3 ? "start" : "next"} entering={reduced ? undefined : FadeIn.duration(160)} exiting={reduced ? undefined : FadeOut.duration(100)} style={s.primaryText}>{index === 3 ? "Get Started" : "Next"}</Animated.Text><Ionicons name="arrow-forward" size={19} color={c.brand} /></>}
         </Pressable></Animated.View>
-        <Pressable accessibilityRole="button" disabled={busy} onPress={() => void finish("login")} style={s.secondary}><Text style={s.secondaryText}>{preview ? "Back to app" : "I already have an account"}</Text></Pressable>
+        <Pressable accessibilityRole="button" disabled={busy} onPress={() => void finish("login")} style={s.secondary}><Text style={s.secondaryText}>{"I already have an account"}</Text></Pressable>
       </View>
     </Animated.View>
   </View>;

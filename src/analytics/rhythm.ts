@@ -17,6 +17,10 @@ export function spendingRhythm(transactions: Transaction[]) {
     counts[hourly ? date.getHours() : (date.getDay() + 6) % 7]++;
   });
   const peak = Math.max(...counts);
+  const timezone = (() => {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "Device local time"; }
+    catch { return "Device local time"; }
+  })();
   const busiest = labels.filter((_, index) => counts[index] === peak);
   const caption = !peak ? "No expenses recorded for this period."
     : busiest.length === labels.length ? `Your recorded expenses are evenly spread across ${hourly ? "hours" : "weekdays"}.`
@@ -25,7 +29,7 @@ export function spendingRhythm(transactions: Transaction[]) {
   return {
     hourly,
     caption,
-    note: peak ? `Based on ${expenses.length} recorded expense ${expenses.length === 1 ? "transaction" : "transactions"}${hourly ? "; times are local to your device." : "; showing weekdays because transaction times are missing."}` : null,
+    note: peak ? `Based on ${expenses.length} recorded expense ${expenses.length === 1 ? "transaction" : "transactions"}${hourly ? `; timestamps are grouped in ${timezone}.` : "; showing weekdays because transaction times are missing."}` : null,
     cells: labels.map((label, index) => ({ label, count: counts[index],
       intensity: counts[index] ? Math.max(1, Math.ceil(counts[index] / peak * 4)) : 0 })),
   };

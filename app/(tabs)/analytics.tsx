@@ -1,21 +1,22 @@
+import { useFocusEffect, useRouter } from "expo-router";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { useThemeTokens } from "../../src/ThemeExperience";
 import { AnalyticsReportSheet } from "../../components/AnalyticsReportSheet";
-import { analyticsRange } from "../../src/analytics/report";
+import ScrollingDatePicker from "../../components/ScrollingDatePicker";
+import { HomeCarousel } from "../../components/HomeCarousel";
+import { analyticsDateSelection, dateKey } from "../../src/dates/selection";
 import { dashboardReport, dashboardRhythm } from "../../src/analytics/dashboard";
 import { useApi } from "../../src/useApi";
-import { fetchAnalytics, refreshBackendAnalytics, PERIOD_TYPE_MAP, type AnalyticsDashboard } from "../../src/analytics/api";
+import { refreshBackendAnalytics, PERIOD_TYPE_MAP, type AnalyticsDashboard } from "../../src/analytics/api";
 import { Ionicons } from "@expo/vector-icons";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
-  Modal,
   ActivityIndicator,
   RefreshControl,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
-  TouchableWithoutFeedback,
   View,
   type DimensionValue,
 } from "react-native";
@@ -24,25 +25,6 @@ import { useAppStore } from "../../src/store";
 import { TutorialTarget } from "../../components/SmartCoachTutorialLayer";
 
 type Timeframe = "weekly" | "monthly" | "yearly";
-
-const options: Record<Timeframe, string[]> = {
-  weekly: Array.from({ length: Math.ceil(new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate() / 7) }, (_, index) => `W${index + 1}`),
-  monthly: [
-    "Jan",
-    "Feb",
-    "Mar",
-    "Apr",
-    "May",
-    "Jun",
-    "Jul",
-    "Aug",
-    "Sep",
-    "Oct",
-    "Nov",
-    "Dec",
-  ],
-  yearly: Array.from({ length: 5 }, (_, index) => String(new Date().getFullYear() - index)),
-};
 
 const categoryMeta: Record<
   string,
@@ -82,14 +64,15 @@ const categoryMeta: Record<
 };
 
 export default function AnalyticsScreen() {
-  const { themeMode } = useAppStore();
+  const { themeMode, themePreference } = useAppStore();
+  const router = useRouter();
   const api = useApi();
+  const { run: runAnalytics, cancel: cancelAnalytics } = api;
   const [loaded, setLoaded] = useState<{ key: string; data: AnalyticsDashboard } | null>(null);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(true);
   const [reload, setReload] = useState(0);
-  const refreshRequested = useRef(false);
-  const reloadAnalytics = () => { refreshRequested.current = true; setReload(value => value + 1); };
+  const reloadAnalytics = () => setReload(value => value + 1);
 
   const theme = useThemeTokens();
   const tutorialScrollRef = useRef<any>(null);
@@ -151,67 +134,30 @@ export default function AnalyticsScreen() {
 
   const [timeframe, setTimeframe] = useState<Timeframe>("monthly");
 
-  const [period, setPeriod] = useState(() => {
-    const currentMonth = options.monthly[new Date().getMonth()];
-    return currentMonth ?? "May";
-  });
-
+  const [date, setDate] = useState(() => new Date());
   const [showPeriods, setShowPeriods] = useState(false);
   const [showSharePreview, setShowSharePreview] = useState(false);
-
-  const chooseTimeframe = (next: Timeframe) => {
-    setTimeframe(next);
-
-    if (next === "monthly") {
-      const currentMonth = options.monthly[new Date().getMonth()] ?? "May";
-
-      setPeriod(currentMonth);
-      return;
-    }
-
-    if (next === "yearly") {
-      setPeriod(String(new Date().getFullYear()));
-      return;
-    }
-
-    setPeriod(options.weekly[0]);
-  };
-
-  const selectedPeriod = useMemo(() => {
-    if (timeframe === "yearly") {
-      const year = parseInt(period, 10);
-
-      return Number.isNaN(year) ? new Date().getFullYear() : year;
-    }
-
-    return period;
-  }, [period, timeframe]);
-
-  const anchorDate = useMemo(() => {
-    const start = analyticsRange(timeframe, period).start;
-    return `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}T12:00:00Z`;
-  }, [timeframe, period]);
+  const chooseTimeframe = (next: Timeframe) => setTimeframe(next);
+  const { anchorDate, label: period } = useMemo(() => analyticsDateSelection(date, timeframe), [date, timeframe]);
   const selectionKey = JSON.stringify([api.owner, timeframe, anchorDate, reload]);
   const backendAnalytics = loaded?.key === selectionKey ? loaded.data : null;
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     let active = true;
-    const refresh = refreshRequested.current;
-    refreshRequested.current = false;
-    setAnalyticsLoading(true);
-    setAnalyticsError(null);
-    setShowSharePreview(false);
-    api.run((request) => (refresh ? refreshBackendAnalytics : fetchAnalytics)(request, PERIOD_TYPE_MAP[timeframe], anchorDate))
-      .then((data) => {
+    const load = async () => {
+      await Promise.resolve();
+      if (!active) return;
+      setAnalyticsLoading(true); setAnalyticsError(null); setShowSharePreview(false);
+      try {
+        const data = await runAnalytics(request => refreshBackendAnalytics(request, PERIOD_TYPE_MAP[timeframe], anchorDate));
         dashboardReport(data, timeframe);
         if (active) setLoaded({ key: selectionKey, data });
-      })
-      .catch((error) => {
+      } catch (error) {
         if (active) { setLoaded(null); setAnalyticsError(error instanceof Error ? error.message : 'Could not load analytics.'); }
-      }).finally(() => { if (active) setAnalyticsLoading(false); });
-    return () => {
-      active = false;
+      } finally { if (active) setAnalyticsLoading(false); }
     };
-  }, [selectionKey, timeframe, anchorDate, reload, api.run]);
+    void load();
+    return () => { active = false; cancelAnalytics(); };
+  }, [selectionKey, timeframe, anchorDate, runAnalytics, cancelAnalytics]));
 
   const report = useMemo(() => backendAnalytics ? dashboardReport(backendAnalytics, timeframe) : null, [backendAnalytics, timeframe]);
   const rhythm = useMemo(() => backendAnalytics ? dashboardRhythm(backendAnalytics) : null, [backendAnalytics]);
@@ -273,7 +219,7 @@ export default function AnalyticsScreen() {
     }, "");
   }, [chartPoints, maxPoint]);
 
-  const chartLabel = timeframe === "yearly" ? `${selectedPeriod}` : `${period}`;
+  const chartLabel = period;
 
   return (
     <SafeAreaView
@@ -293,9 +239,9 @@ export default function AnalyticsScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
-          <View>
+          <View style={{ flexDirection: "row", alignItems: "center", flex: 1 }}>
             <Text style={[styles.title, { color: colors.text }]}>Analytics</Text>
-            <Text style={[styles.headerSubtitle, { color: colors.textMuted }]}>Your money, in focus</Text>
+
           </View>
 
           <TouchableOpacity
@@ -372,6 +318,8 @@ export default function AnalyticsScreen() {
                 borderColor: colors.border,
               },
             ]}
+            accessibilityRole="button"
+            accessibilityLabel="Select analytics date"
             onPress={() => setShowPeriods(true)}
             activeOpacity={0.8}
           >
@@ -432,7 +380,7 @@ export default function AnalyticsScreen() {
               },
             ]}
           >
-            {totals.net >= 0 ? "More came in than went out." : "Spending was higher than income."}
+            {totals.income === 0 && totals.spent === 0 ? "No income or spending recorded in this period." : totals.net === 0 ? "Income and spending were equal." : totals.net > 0 ? "More came in than went out." : "Spending was higher than income."}
           </Text>
 
           <Text
@@ -723,65 +671,17 @@ export default function AnalyticsScreen() {
           )}
         </View>
 
-        <Heading
-          title="Smart observations."
-          action="View all"
-          colors={colors}
-        />
-
-        <View
-          style={[
-            styles.insight,
-            {
-              backgroundColor: colors.insightBackground,
-            },
-          ]}
-        >
-          <View
-            style={[
-              styles.insightIcon,
-              {
-                backgroundColor: colors.insightIconBackground,
-              },
-            ]}
-          >
-            <Ionicons
-              name="sparkles-outline"
-              size={19}
-              color={colors.primary}
-            />
-          </View>
-
-          <View style={styles.insightCopy}>
-            <Text
-              style={[
-                styles.insightTitle,
-                {
-                  color: colors.textBody,
-                },
-              ]}
-            >
-              {backendAnalytics?.insights?.[0]?.title || "A pattern in your spending"}
-            </Text>
-
-            <Text
-              style={[
-                styles.insightText,
-                {
-                  color: colors.textMuted,
-                },
-              ]}
-            >
-              {backendAnalytics?.insights?.[0]?.message || backendAnalytics?.financialHealth?.recommendation || report.takeaway}
-            </Text>
-          </View>
-
-          <Ionicons
-            name="chevron-forward"
-            size={16}
-            color={colors.primaryMuted}
-          />
-        </View>
+        <HomeCarousel title="Smart observations." link="View trends"
+          cardColors={{ background: colors.insightBackground, iconBackground: colors.insightIconBackground }}
+          onViewAll={() => router.push({ pathname: "/insights", params: { startDate: dateKey(report.range.start), endDate: dateKey(report.range.end) } })}
+          theme={theme} themeMode={themeMode} themePreference={themePreference}
+          cards={(backendAnalytics?.insights?.length ? backendAnalytics.insights : [{
+            title: "A pattern in your spending",
+            message: backendAnalytics?.financialHealth?.recommendation || report.takeaway,
+          }]).map((insight, index) => ({
+            id: String(index), title: insight.title, text: insight.message, icon: "sparkles-outline" as const,
+            onPress: () => router.push({ pathname: "/insights", params: { startDate: dateKey(report.range.start), endDate: dateKey(report.range.end) } }),
+          }))} />
 
         <Heading title="Spending rhythm." action={report.range.label} colors={colors} />
 
@@ -829,79 +729,8 @@ export default function AnalyticsScreen() {
         </>}
       </ScrollView>
 
-      <Modal
-        transparent
-        visible={showPeriods}
-        animationType="fade"
-        onRequestClose={() => setShowPeriods(false)}
-      >
-        <TouchableWithoutFeedback onPress={() => setShowPeriods(false)}>
-          <View
-            style={[
-              styles.overlay,
-              {
-                backgroundColor: colors.modalOverlay,
-              },
-            ]}
-          >
-            <TouchableWithoutFeedback>
-              <View
-                style={[
-                  styles.menu,
-                  {
-                    backgroundColor: colors.surface,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.menuTitle,
-                    {
-                      color: colors.textStrong,
-                    },
-                  ]}
-                >
-                  Select period
-                </Text>
-
-                {options[timeframe].map((item) => (
-                  <TouchableOpacity
-                    key={item}
-                    onPress={() => {
-                      setPeriod(item);
-                      setShowPeriods(false);
-                    }}
-                    style={styles.menuItem}
-                  >
-                    <Text
-                      style={[
-                        styles.menuText,
-                        {
-                          color:
-                            period === item
-                              ? colors.textStrong
-                              : colors.textMuted,
-                          fontWeight: period === item ? "700" : "400",
-                        },
-                      ]}
-                    >
-                      {item}
-                    </Text>
-
-                    {period === item && (
-                      <Ionicons
-                        name="checkmark"
-                        size={17}
-                        color={colors.primary}
-                      />
-                    )}
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </TouchableWithoutFeedback>
-          </View>
-        </TouchableWithoutFeedback>
-      </Modal>
+      <ScrollingDatePicker visible={showPeriods} value={date} theme={theme} title="Analytics date"
+        onChange={setDate} onClose={() => setShowPeriods(false)} />
 
       {report && <AnalyticsReportSheet visible={showSharePreview} onClose={() => setShowSharePreview(false)} report={report} theme={theme} dark={isDark} ready={!analyticsLoading && !analyticsError} />}
     </SafeAreaView>
@@ -1066,11 +895,6 @@ const styles = StyleSheet.create({
     letterSpacing: -0.7,
   },
 
-  headerSubtitle: {
-    fontSize: 12,
-    marginTop: 3,
-  },
-
   share: {
     alignItems: "center",
     borderRadius: 18,
@@ -1080,6 +904,8 @@ const styles = StyleSheet.create({
   },
 
   controls: {
+    flexWrap: "wrap",
+    gap: 12,
     alignItems: "center",
     flexDirection: "row",
     justifyContent: "space-between",
@@ -1362,38 +1188,6 @@ const styles = StyleSheet.create({
     textAlign: "right",
   },
 
-  insight: {
-    alignItems: "center",
-    borderRadius: 21,
-    flexDirection: "row",
-    padding: 16,
-  },
-
-  insightIcon: {
-    alignItems: "center",
-    borderRadius: 14,
-    height: 42,
-    justifyContent: "center",
-    marginRight: 12,
-    width: 42,
-  },
-
-  insightCopy: {
-    flex: 1,
-    paddingRight: 8,
-  },
-
-  insightTitle: {
-    fontSize: 14,
-    fontWeight: "700",
-  },
-
-  insightText: {
-    fontSize: 12,
-    lineHeight: 17,
-    marginTop: 5,
-  },
-
   rhythmCaption: {
     fontSize: 12,
     paddingHorizontal: 15,
@@ -1434,38 +1228,8 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
 
-  overlay: {
-    flex: 1,
-    justifyContent: "flex-end",
-  },
-
-  menu: {
-    borderTopLeftRadius: 25,
-    borderTopRightRadius: 25,
-    padding: 20,
-    paddingBottom: 35,
-  },
-
-  menuTitle: {
-    fontSize: 17,
-    fontWeight: "700",
-    marginBottom: 10,
-  },
-
-  menuItem: {
-    alignItems: "center",
-    flexDirection: "row",
-    justifyContent: "space-between",
-    paddingVertical: 14,
-  },
-
-  menuText: {
-    fontSize: 14,
-  },
 
 });
-
-
 
 
 

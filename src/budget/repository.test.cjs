@@ -9,6 +9,7 @@ function harness(overrides = {}) {
   let owner = 'user-a';
   const calls = [];
   const backend = {
+    PlanningRejectedError: class PlanningRejectedError extends Error {},
     fetchPlanning: async (_request, scope) => { calls.push(['load', scope]); return empty(scope); },
     saveBudget: async () => { calls.push(['budget']); },
     savePlan: async () => { calls.push(['plan']); return '7'; },

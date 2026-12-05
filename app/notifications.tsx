@@ -1,3 +1,5 @@
+import { SafeAreaView } from "react-native-safe-area-context";
+import { getProfileSnapshot } from "../src/profile/repository";
 import { useThemeTokens } from "../src/ThemeExperience";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
@@ -5,8 +7,8 @@ import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
 import React, { useEffect, useMemo, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { ActivityIndicator, Alert, FlatList, Modal, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { scheduleInstantLocalNotification, STORAGE_KEY_PUSH_TOKEN } from "../src/services/pushNotificationService";
+import { ActivityIndicator, Alert, FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { registerForPushNotificationsAsync, syncPushTokenWithBackend, scheduleInstantLocalNotification, STORAGE_KEY_PUSH_TOKEN } from "../src/services/pushNotificationService";
 import { type NotificationItem, useAppStore } from "../src/store";
 
 type FilterTab = "all" | "transactions" | "alerts" | "updates";
@@ -45,6 +47,20 @@ export default function NotificationsScreen() {
     return () => { active = false; };
   }, []);
 
+  const [enabling, setEnabling] = useState(false);
+  const enablingRef = React.useRef(false);
+  const enableNotifications = async () => {
+    if (enablingRef.current) return;
+    enablingRef.current = true; setEnabling(true);
+    const owner = getProfileSnapshot().scope;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    try { const token = await registerForPushNotificationsAsync(true);
+      if (token && owner && getProfileSnapshot().scope === owner && !controller.signal.aborted) { setExpoPushToken(token); const saved = await syncPushTokenWithBackend(token, controller.signal, owner); if (!saved) Alert.alert("Notifications", "Device permission is enabled, but account registration is pending. It will retry when you reopen the app."); }
+      else Alert.alert("Notifications", "Notifications were not enabled. Check device permission and try again.");
+    } catch { Alert.alert("Notifications", "Could not enable notifications. Please try again."); }
+    finally { clearTimeout(timer); enablingRef.current = false; setEnabling(false); }
+  };
   const [activeFilter, setActiveFilter] = useState<FilterTab>("all");
   const [showMenu, setShowMenu] = useState(false);
 
@@ -168,6 +184,7 @@ export default function NotificationsScreen() {
       })}
     </ScrollView>
 
+    {!expoPushToken && <Pressable accessibilityRole="button" disabled={enabling} onPress={() => void enableNotifications()} style={{ marginHorizontal: 20, marginBottom: 12, padding: 16, borderRadius: 16, backgroundColor: theme.accentSoft }}><Text style={{ color: theme.textPrimary, fontWeight: "600" }}>{enabling ? "Enabling notifications..." : "Enable notifications"}</Text><Text style={{ color: theme.textSecondary, marginTop: 4 }}>Get account updates and alerts. You choose whether to allow device notifications.</Text></Pressable>}
     <FlatList
       data={feed}
       style={s.feed}

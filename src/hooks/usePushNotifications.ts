@@ -1,3 +1,4 @@
+import { notificationTarget } from "../notifications/navigation";
 import * as Notifications from "expo-notifications";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -15,7 +16,7 @@ export interface UsePushNotificationsResult {
  * Custom hook to register, receive, and route Expo Push Notifications.
  * Integrates directly with Expo Router for deep linking.
  */
-export function usePushNotifications(): UsePushNotificationsResult {
+export function usePushNotifications(unlocked = false): UsePushNotificationsResult {
   const router = useRouter();
   const account = useSyncExternalStore(subscribeProfile, getProfileSnapshot, getProfileSnapshot);
   const [expoPushToken, setExpoPushToken] = useState<string | null>(null);
@@ -26,10 +27,9 @@ export function usePushNotifications(): UsePushNotificationsResult {
   const responseListener = useRef<Notifications.EventSubscription | null>(null);
 
   useEffect(() => {
-    setIsRegistered(false);
-    setExpoPushToken(null);
+    void Promise.resolve().then(() => { setIsRegistered(false); setExpoPushToken(null); });
     const scope = account.scope;
-    if (Platform.OS === "web" || !scope || !account.token) return;
+    if (!unlocked || Platform.OS === "web" || !scope || !account.token) return;
     let active = true;
     let busy = false;
     let controller: AbortController | null = null;
@@ -53,53 +53,26 @@ export function usePushNotifications(): UsePushNotificationsResult {
     // the APNs/FCM token to an endpoint that expects an Expo token.
     const rotation = Notifications.addPushTokenListener(() => { void sync(); });
     return () => { active = false; controller?.abort(); resume.remove(); rotation.remove(); };
-  }, [account.scope, account.token]);
+  }, [account.scope, account.token, unlocked]);
 
   useEffect(() => {
-    if (Platform.OS === "web") {
-      return;
-    }
-
-    try {
-      // 2. Foreground notification received listener
-      notificationListener.current = Notifications.addNotificationReceivedListener((incoming) => {
-        setNotification(incoming);
-      });
-
-      // 3. User tapped notification (background/foreground interaction)
-      responseListener.current = Notifications.addNotificationResponseReceivedListener((response) => {
-        const data = response.notification?.request?.content?.data as Record<string, any> | undefined;
-
-        if (data) {
-          // Deep linking router destination
-          if (data.route) {
-            router.push(data.route as any);
-          } else if (data.screen) {
-            router.push(data.screen as any);
-          } else if (data.transactionId || data.id) {
-            router.push({
-              pathname: "/transaction-details" as any,
-              params: { id: data.transactionId || data.id },
-            });
-          } else if (data.url) {
-            router.push(data.url as any);
-          }
-        }
-      });
-    } catch (listenerErr) {
-      console.warn("⚠️ Push notification listener notice:", listenerErr);
-    }
-
-    // 4. Cleanup on unmount
-    return () => {
-      if (notificationListener.current) {
-        notificationListener.current.remove();
-      }
-      if (responseListener.current) {
-        responseListener.current.remove();
-      }
+    void Promise.resolve().then(() => setNotification(null));
+    if (Platform.OS === "web" || !unlocked || !account.scope) return;
+    let active = true;
+    const owner = account.scope;
+    const handle = (response: Notifications.NotificationResponse | null) => {
+      if (!response || !active || getProfileSnapshot().scope !== owner) return;
+      const target = notificationTarget(response.notification.request.content.data, owner);
+      if (target) router.push(target);
+      void Notifications.clearLastNotificationResponseAsync().catch(() => {});
     };
-  }, [router]);
+    notificationListener.current = Notifications.addNotificationReceivedListener(incoming => {
+      if (active && getProfileSnapshot().scope === owner && incoming.request.content.data?.ownerScope === owner) setNotification(incoming);
+    });
+    responseListener.current = Notifications.addNotificationResponseReceivedListener(handle);
+    void Notifications.getLastNotificationResponseAsync().then(handle).catch(() => {});
+    return () => { active = false; notificationListener.current?.remove(); responseListener.current?.remove(); };
+  }, [router, account.scope, unlocked]);
 
   return {
     expoPushToken,

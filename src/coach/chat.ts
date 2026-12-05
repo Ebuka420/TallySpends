@@ -1,5 +1,5 @@
 import { API_URL } from "../api";
-import { refreshSession, sessionHasExpired, SessionExpiredError } from "../session";
+import { refreshSession, expireSession, sessionHasExpired, SessionExpiredError } from "../session";
 
 export class CoachRequestError extends Error {
   requiresSignIn: boolean;
@@ -54,6 +54,7 @@ export async function requestCoachReply(
     if (refreshedToken) response = await chat(refreshedToken);
   }
 
+  if (response.status === 401) { await expireSession(); throw new SessionExpiredError(); }
   if (!response.ok)
     throw new CoachRequestError(
       response.status === 401

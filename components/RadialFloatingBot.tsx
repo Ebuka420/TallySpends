@@ -1,8 +1,13 @@
+import { API_URL } from "../src/api";
+import { createApiRequest } from "../src/network";
+import { getProfileSnapshot, subscribeProfile } from "../src/profile/repository";
+import { assertReceiptCooldown, assertReceiptOcrEnabled, OCR_TIMEOUT_MS, receiptUploadBody, requestReceiptText } from "../src/receipts/ocr";
+import { prepareReceiptBytes } from "../src/receipts/image";
 import { useThemeTokens } from "../src/ThemeExperience";
 import { BudgetDate } from "./PlanningUI";
 import { CoachToolSheet } from "./CoachToolSheet";
 import { CoachActionMenu } from "./CoachActionMenu";
-import { setCoachTutorialAnchor } from "./SmartCoachTutorialLayer";
+import { clearCoachTutorialAnchor, setCoachTutorialAnchor } from "./SmartCoachTutorialLayer";
 import { SmartCoachSheet } from "./SmartCoachSheet";
 import type { CoachAction } from "../src/coach/menu";
 import { useRouter } from "expo-router";
@@ -10,20 +15,23 @@ import { AmountInput, BudgetButton } from "./BudgetUI";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import * as ImagePicker from "expo-image-picker";
-import React, { useCallback, useState } from "react";
-import { Alert, Image, Keyboard, Pressable, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import React, { useCallback, useState, useRef, useEffect, useLayoutEffect } from "react";
+import { AppState, Alert, Image, Keyboard, Pressable, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { useAppStore } from "../src/store";
 import { parseReceiptText, type ParsedReceiptLineItem } from "../src/utils/receiptParser";
+import { setCoachModalOpen } from "../src/coach/modalCoordinator";
 type ActionMode = CoachAction;
 const CATEGORY_OPTIONS = ["Food & Dining", "Groceries", "Shopping", "Transport", "Bills & Utilities", "Entertainment", "Others"];
 export default function RadialFloatingBot() {
   const router = useRouter();
   const {
-    themeMode
+    themeMode, login
   } = useAppStore();
   const theme = useThemeTokens();
   const isDark = themeMode === "dark";
   const [activeModal, setActiveModal] = useState<ActionMode | null>(null);
+  useLayoutEffect(() => { setCoachModalOpen(activeModal !== null); }, [activeModal]);
+  useEffect(() => () => setCoachModalOpen(false), []);
 
   // Form States
   const [expenseName, setExpenseName] = useState("");
@@ -43,6 +51,25 @@ export default function RadialFloatingBot() {
   const [scannedDate, setScannedDate] = useState(new Date().toISOString().slice(0, 10));
   const [scannedItems, setScannedItems] = useState<ParsedReceiptLineItem[]>([]);
   const [isAnalyzingReceipt, setIsAnalyzingReceipt] = useState(false);
+  const scanJob = useRef<{ controller: AbortController; owner: string } | null>(null);
+  const picking = useRef(false);
+  const scannedSaveLock = useRef(false);
+  const mounted = useRef(true);
+  const scanVisible = useRef(false); scanVisible.current = activeModal === "scan";
+  useEffect(() => {
+    mounted.current = true;
+    const unsubscribe = subscribeProfile(() => {
+      if (scanJob.current && getProfileSnapshot().scope !== scanJob.current.owner) {
+        scanJob.current.controller.abort();
+        scanJob.current = null;
+        setScannedImageUri(null); setScannedMerchant(""); setScannedAmount("");
+        setScannedItems([]); setOcrConfidence(null); setIsAnalyzingReceipt(false);
+      }
+    });
+    const listener = AppState.addEventListener("change", state => { if (state === "background") scanJob.current?.controller.abort(); });
+    return () => { clearCoachTutorialAnchor(); mounted.current = false; unsubscribe(); listener.remove(); scanJob.current?.controller.abort(); };
+  }, []);
+  useEffect(() => { if (activeModal !== "scan") scanJob.current?.controller.abort(); }, [activeModal]);
   const [ocrConfidence, setOcrConfidence] = useState<number | null>(null);
   const handleTriggerAction = useCallback((mode: ActionMode) => {
     Keyboard.dismiss();
@@ -99,76 +126,50 @@ export default function RadialFloatingBot() {
       setCalculatorResult("Error");
     }
   };
-  const processCapturedReceiptImage = async (uri: string, base64?: string | null) => {
-    setScannedImageUri(uri);
-    setIsAnalyzingReceipt(true);
-    // Reset fields to clean initial state
-    setScannedMerchant("");
-    setScannedAmount("");
-    setScannedDate(new Date().toISOString().slice(0, 10));
-    setScannedItems([]);
-    setOcrConfidence(null);
+  const processCapturedReceiptImage = async (image: ImagePicker.ImagePickerAsset) => {
+    if (scanJob.current) return;
+    const profile = getProfileSnapshot();
+    if (!profile.scope) { Alert.alert("Sign in required", "Sign in before scanning a receipt."); return; }
+    const controller = new AbortController();
+    const job = { controller, owner: profile.scope }; scanJob.current = job;
+    const timer = setTimeout(() => controller.abort(), OCR_TIMEOUT_MS);
+    const current = () => mounted.current && scanVisible.current && scanJob.current === job && getProfileSnapshot().scope === job.owner;
+    setScannedImageUri(image.uri); setIsAnalyzingReceipt(true);
+    setScannedMerchant(""); setScannedAmount(""); setScannedCategory("Food & Dining");
+    setScannedDate(new Date().toISOString().slice(0, 10)); setScannedItems([]); setOcrConfidence(null);
     try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-      let recognizedText = "";
-      if (base64) {
-        try {
-          const formData = new FormData();
-          formData.append("base64Image", `data:image/jpeg;base64,${base64}`);
-          formData.append("language", "eng");
-          formData.append("isOverlayRequired", "false");
-          formData.append("OCREngine", "2");
-          const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 6500);
-          const response = await fetch("https://api.ocr.space/parse/image", {
-            method: "POST",
-            headers: {
-              apikey: "K88363712888957"
-            },
-            body: formData,
-            signal: controller.signal
-          });
-          clearTimeout(timeoutId);
-          if (response.ok) {
-            const data = await response.json();
-            const parsedResults = data?.ParsedResults;
-            if (Array.isArray(parsedResults) && parsedResults[0]?.ParsedText) {
-              recognizedText = parsedResults[0].ParsedText;
-            }
-          }
-        } catch {
-          // Network or timeout - fallback to manual input without fake data
-        }
-      }
-      if (recognizedText && recognizedText.trim().length > 0) {
-        const parsed = parseReceiptText(recognizedText);
-        if (parsed.merchantName) {
-          setScannedMerchant(parsed.merchantName);
-        }
-        if (parsed.totalAmount && parsed.totalAmount > 0) {
-          setScannedAmount(String(parsed.totalAmount));
-        }
-        if (parsed.category) {
-          setScannedCategory(parsed.category);
-        }
-        if (parsed.date) {
-          setScannedDate(parsed.date);
-        }
-        if (parsed.lineItems && parsed.lineItems.length > 0) {
-          setScannedItems(parsed.lineItems);
-        }
-        setOcrConfidence(parsed.confidence);
-      } else {
-        setOcrConfidence(null);
-      }
+      assertReceiptOcrEnabled(API_URL, process.env.EXPO_PUBLIC_RECEIPT_OCR_ENABLED === "true");
+      assertReceiptCooldown(profile.scope);
+      const bytes = await prepareReceiptBytes(image, controller.signal);
+      if (!current() || controller.signal.aborted) return;
+      const request = createApiRequest({ token: profile.token, refreshToken: profile.refreshToken, saveTokens: async (token, refresh) => {
+        if (!current() || controller.signal.aborted) throw new Error("Account changed.");
+        await login(token, refresh, undefined, { activate: false });
+      } }, controller.signal);
+      const recognized = await requestReceiptText(receiptUploadBody(bytes), request, profile.scope);
+      if (!current() || controller.signal.aborted) return;
+      const recognizedText = recognized.text;
+      const parsed = parseReceiptText(recognizedText);
+      if (parsed.merchantName) setScannedMerchant(parsed.merchantName);
+      if (parsed.totalAmount && parsed.totalAmount > 0) setScannedAmount(String(parsed.totalAmount));
+      if (parsed.category) setScannedCategory(parsed.category);
+      if (parsed.date) setScannedDate(parsed.date);
+      if (parsed.lineItems?.length) setScannedItems(parsed.lineItems);
+      setOcrConfidence(parsed.confidence);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    } catch {
-      // Fallback
+    } catch (error) {
+      if (current()) Alert.alert("Receipt scan", controller.signal.aborted
+        ? "The scan was interrupted or timed out. You can try again or enter the details manually."
+        : error instanceof Error ? error.message : "Couldn't scan this receipt. You can enter the details manually.");
     } finally {
-      setIsAnalyzingReceipt(false);
+      clearTimeout(timer);
+      if (scanJob.current === job) { scanJob.current = null; if (mounted.current) setIsAnalyzingReceipt(false); }
     }
   };
   const handleLaunchCamera = async () => {
+    if (picking.current || scanJob.current) return;
+    picking.current = true;
+    const pickerOwner = getProfileSnapshot().scope;
     try {
       const permissionResult = await ImagePicker.requestCameraPermissionsAsync();
       if (!permissionResult.granted) {
@@ -178,16 +179,20 @@ export default function RadialFloatingBot() {
       const result = await ImagePicker.launchCameraAsync({
         allowsEditing: true,
         quality: 0.8,
-        base64: true
+        base64: false,
+        exif: false
       });
-      if (!result.canceled && result.assets?.[0]?.uri) {
-        await processCapturedReceiptImage(result.assets[0].uri, result.assets[0].base64);
+      if (mounted.current && scanVisible.current && pickerOwner === getProfileSnapshot().scope && !result.canceled && result.assets?.[0]?.uri) {
+        await processCapturedReceiptImage(result.assets[0]);
       }
     } catch (e: any) {
-      Alert.alert("Camera Error", e.message || "Could not open camera.");
-    }
+      Alert.alert("Camera Error", "Could not open camera. Please try again.");
+    } finally { picking.current = false; }
   };
   const handlePickFromGallery = async () => {
+    if (picking.current || scanJob.current) return;
+    picking.current = true;
+    const pickerOwner = getProfileSnapshot().scope;
     try {
       const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!permissionResult.granted) {
@@ -198,22 +203,26 @@ export default function RadialFloatingBot() {
         mediaTypes: ["images"],
         allowsEditing: true,
         quality: 0.8,
-        base64: true
+        base64: false,
+        exif: false
       });
-      if (!result.canceled && result.assets?.[0]?.uri) {
-        await processCapturedReceiptImage(result.assets[0].uri, result.assets[0].base64);
+      if (mounted.current && scanVisible.current && pickerOwner === getProfileSnapshot().scope && !result.canceled && result.assets?.[0]?.uri) {
+        await processCapturedReceiptImage(result.assets[0]);
       }
     } catch (e: any) {
-      Alert.alert("Gallery Error", e.message || "Could not select image.");
-    }
+      Alert.alert("Gallery Error", "Could not select image. Please try again.");
+    } finally { picking.current = false; }
   };
   const handleSaveScannedReceipt = () => {
+    if (scannedSaveLock.current) return;
     if (!Number.isFinite(Number(scannedAmount)) || Number(scannedAmount) <= 0) {
       Alert.alert('Enter Amount', 'Please enter the total receipt amount.');
       return;
     }
+    scannedSaveLock.current = true;
     setActiveModal(null);
     router.push({ pathname: '/manual-transaction', params: { amount: scannedAmount, description: scannedMerchant, category: scannedCategory, date: scannedDate, fromReceipt: 'true' } });
+    setTimeout(() => { scannedSaveLock.current = false; }, 1000);
   };
   const CALCULATOR_BUTTONS = [["C", "÷", "×", "⌫"], ["7", "8", "9", "−"], ["4", "5", "6", "+"], ["1", "2", "3", "="], ["0", ".", "", ""]];
   return <>

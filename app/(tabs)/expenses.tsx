@@ -1,21 +1,18 @@
+import { SafeAreaView } from "react-native-safe-area-context";
 import { useThemeTokens } from "../../src/ThemeExperience";
+import { MotionPressable as TouchableOpacity, MotionSwap } from "../../src/motion/Motion";
 import { Ionicons } from "@expo/vector-icons";
-import DateTimePicker, {
-    DateTimePickerEvent,
-} from "@react-native-community/datetimepicker";
+import ScrollingDatePicker from "../../components/ScrollingDatePicker";
 import { useFocusEffect, useRouter } from "expo-router";
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
     Modal,
     PanResponder,
-    Platform,
     Pressable,
     RefreshControl,
-    SafeAreaView,
     ScrollView,
     StyleSheet,
     Text,
-    TouchableOpacity,
     useWindowDimensions,
     View,
 } from "react-native";
@@ -68,6 +65,10 @@ const money = (amount: number) =>
   })}`;
 
 type ChartStyle = ExpenseChartStyle;
+const chartIcons: Record<ChartStyle, React.ComponentProps<typeof Ionicons>["name"]> = {
+  line: "trending-up-outline", area: "analytics-outline", bar: "bar-chart-outline",
+  donut: "pie-chart-outline", table: "list-outline",
+};
 
 export default function ExpensesScreen() {
   const router = useRouter();
@@ -78,8 +79,6 @@ export default function ExpensesScreen() {
     transactionFeedError,
     excludedSandboxTransactionCount,
     refreshTransactions,
-    themePreference,
-    themeMode,
   } = useAppStore();
 
   const theme = useThemeTokens();
@@ -184,19 +183,6 @@ export default function ExpensesScreen() {
           year: "numeric",
         });
 
-  const onDateChange = (event: DateTimePickerEvent, selected?: Date) => {
-    if (event.type === "dismissed") {
-      setShowCalendar(false);
-      return;
-    }
-
-    if (selected) {
-      setDate(selected);
-    }
-
-    setShowCalendar(false);
-  };
-
   const chartStyles = EXPENSE_CHART_STYLES;
 
   const cycleChartStyle = (direction: 1 | -1) => {
@@ -225,9 +211,6 @@ export default function ExpensesScreen() {
 
   const chartStyleLabel = EXPENSE_CHART_LABELS[chartStyle];
 
-  const pickerAccentColor = theme.accent;
-  const pickerTextColor = theme.textPrimary;
-
   const categorySoftColor = theme.accentSoft;
 
   return (
@@ -247,17 +230,9 @@ export default function ExpensesScreen() {
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={transactionFeedState === "loading"} onRefresh={refresh} tintColor={theme.accent} />}
       >
+        <View style={{ marginBottom: 8 }}><Text style={[styles.title, { color: theme.textPrimary }]}>Expenses</Text></View>
         <View style={styles.topbar}>
-          <Text
-            style={[
-              styles.title,
-              {
-                color: theme.textPrimary,
-              },
-            ]}
-          >
-            Expenses
-          </Text>
+
 
           <TutorialTarget id="expenses-filters" scrollRef={tutorialScrollRef} scrollOffsetRef={tutorialScrollOffset}><View style={styles.controls}>
             <TouchableOpacity
@@ -374,84 +349,22 @@ export default function ExpensesScreen() {
           ]}
         >
           <View style={styles.chartHeader}>
-            <View style={{ flex: 1, paddingRight: 12 }}>
-              <Text
-                style={[
-                  styles.chartTitle,
-                  {
-                    color: theme.textSecondary,
-                  },
-                ]}
-              >
-                Spending overview
-              </Text>
-
-              <Text
-                style={[
-                  styles.chartHint,
-                  {
-                    color: theme.textSecondary,
-                  },
-                ]}
-              >
-                {EXPENSE_CHART_HINTS[chartStyle]}
-              </Text>
-            </View>
-
-            <View style={styles.chartHeaderRight}>
-              <Text
-                style={[
-                  styles.chartTotal,
-                  {
-                    color: theme.textPrimary,
-                  },
-                ]}
-              >
-                {money(total)}
-              </Text>
-
-              <TouchableOpacity
-                ref={chartButtonRef}
-                accessibilityRole="button"
-                accessibilityLabel="Select chart style"
-                accessibilityState={{ expanded: showChartStyleMenu }}
-                style={[
-                  styles.chartPicker,
-                  {
-                    backgroundColor: theme.accentSoft,
-                  },
-                ]}
-                onPress={() => setShowChartStyleMenu(true)}
-              >
-                <View>
-                  <Text
-                    style={[
-                      styles.chartPickerLabel,
-                      {
-                        color: theme.textSecondary,
-                      },
-                    ]}
-                  >
-                    Chart
-                  </Text>
-
-                  <Text
-                    style={[
-                      styles.chartPickerValue,
-                      {
-                        color: theme.accent,
-                      },
-                    ]}
-                  >
-                    {chartStyleLabel}
-                  </Text>
-                </View>
-
-                <Ionicons name="chevron-down" size={13} color={theme.accent} />
-              </TouchableOpacity>
-            </View>
+            <Text style={[styles.chartTitle, { color: theme.textSecondary }]}>Spending overview</Text>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.chartTotal, { color: theme.textPrimary }]}>{money(total)}</Text>
+          </View>
+          <View style={styles.chartToolbar}>
+            <Text style={[styles.chartHint, { color: theme.textSecondary }]}>{EXPENSE_CHART_HINTS[chartStyle]}</Text>
+            <TouchableOpacity ref={chartButtonRef} accessibilityRole="button"
+              accessibilityLabel={"Chart style: " + chartStyleLabel} accessibilityState={{ expanded: showChartStyleMenu }}
+              style={[styles.chartPicker, { backgroundColor: theme.accentSoft, borderColor: theme.border }]}
+              onPress={() => setShowChartStyleMenu(true)}>
+              <Ionicons name={chartIcons[chartStyle]} size={17} color={theme.accent} />
+              <Text style={[styles.chartPickerValue, { color: theme.accent }]}>{chartStyleLabel}</Text>
+              <Ionicons name="chevron-down" size={13} color={theme.accent} />
+            </TouchableOpacity>
           </View>
 
+          <MotionSwap identity={`${chartStyle}:${period}:${date.getFullYear()}:${date.getMonth()}`}><View>
           {!periodTransactions.length ? <Text style={{ color: theme.textSecondary, paddingVertical: 28, textAlign: "center" }}>No expenses recorded for this period.</Text>
           : chartStyle === "line" || chartStyle === "area" ? <>
           <View {...panResponder.panHandlers} style={styles.chart}>
@@ -522,6 +435,7 @@ export default function ExpensesScreen() {
           </View>
           </> : <ExpenseChartDetails key={`${chartStyle}:${period}:${date.getFullYear()}:${date.getMonth()}`}
             mode={chartStyle} points={chartPoints} categories={categoryTotals} total={total} theme={theme} />}
+          </View></MotionSwap>
 
         </View>
 
@@ -824,38 +738,8 @@ export default function ExpensesScreen() {
         </>}
       </ScrollView>
 
-      {showCalendar && (
-        <View
-          style={[
-            styles.pickerContainer,
-            {
-              backgroundColor: theme.surface,
-              borderColor: theme.border,
-            },
-          ]}
-        >
-          <View style={styles.pickerHeader}>
-            <Text style={[styles.pickerTitle, { color: theme.textPrimary }]}>
-              Pick a date
-            </Text>
-            <TouchableOpacity onPress={() => setShowCalendar(false)}>
-              <Text style={[styles.pickerDoneText, { color: theme.accent }]}>
-                Done
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          <DateTimePicker
-            value={date}
-            mode="date"
-            display={Platform.OS === "ios" ? "spinner" : "default"}
-            onChange={onDateChange}
-            themeVariant={themeMode}
-            accentColor={pickerAccentColor}
-            textColor={pickerTextColor}
-          />
-        </View>
-      )}
+      <ScrollingDatePicker visible={showCalendar} value={date} theme={theme}
+        onChange={setDate} onClose={() => setShowCalendar(false)} />
 
       <AnchoredExpensesMenu
         visible={showPeriodMenu}
@@ -896,6 +780,7 @@ export default function ExpensesScreen() {
 
       <AnchoredExpensesMenu
         visible={showChartStyleMenu}
+        menuWidth={240}
         anchorRef={chartButtonRef}
         onClose={() => setShowChartStyleMenu(false)}
         theme={theme}
@@ -912,7 +797,7 @@ export default function ExpensesScreen() {
             </Text>
 
             {EXPENSE_CHART_STYLES.map((item) => {
-              const label = `${EXPENSE_CHART_LABELS[item]} view`;
+              const label = EXPENSE_CHART_LABELS[item];
 
               return (
                 <TouchableOpacity
@@ -923,11 +808,13 @@ export default function ExpensesScreen() {
                     setChartStyle(item);
                     setShowChartStyleMenu(false);
                   }}
-                  style={styles.menuItem}
+                  style={[styles.menuItem, { borderRadius: 12, gap: 12, backgroundColor: chartStyle === item ? theme.accentSoft : "transparent" }]}
                 >
+                  <Ionicons name={chartIcons[item]} size={20} color={chartStyle === item ? theme.accent : theme.textSecondary} />
                   <Text
                     style={[
                       styles.menuText,
+                      { flex: 1 },
                       {
                         color: theme.textSecondary,
                       },
@@ -951,12 +838,13 @@ export default function ExpensesScreen() {
   );
 }
 
-function AnchoredExpensesMenu({ visible, anchorRef, onClose, theme, children }: {
+function AnchoredExpensesMenu({ visible, anchorRef, onClose, theme, children, menuWidth = 180 }: {
   visible: boolean;
   anchorRef: React.RefObject<React.ElementRef<typeof View> | null>;
   onClose: () => void;
   theme: ReturnType<typeof getThemePalette>;
   children: React.ReactNode;
+  menuWidth?: number;
 }) {
   const overlayRef = useRef<React.ElementRef<typeof View>>(null);
   const menuRef = useRef<React.ElementRef<typeof View>>(null);
@@ -997,9 +885,10 @@ function AnchoredExpensesMenu({ visible, anchorRef, onClose, theme, children }: 
       <View ref={menuRef} collapsable={false} onLayout={alignMenu}
         pointerEvents={position ? "auto" : "none"}
         style={[styles.menu, { backgroundColor: theme.surface, borderColor: theme.border,
+          width: menuWidth, shadowColor: theme.shadow,
           maxWidth: width - 16, maxHeight: height - 16,
           left: position?.left ?? 0, top: position?.top ?? 0, opacity: position ? 1 : 0 }]}>
-        {children}
+        <ScrollView keyboardShouldPersistTaps="handled">{children}</ScrollView>
       </View>
     </View>
   </Modal>;
@@ -1133,11 +1022,13 @@ const styles = StyleSheet.create({
   chartHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
+    alignItems: "center",
+    gap: 12,
   },
 
-  chartHeaderRight: {
-    alignItems: "flex-end",
-    gap: 8,
+  chartToolbar: {
+    flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between",
+    gap: 12, marginTop: 14, marginBottom: 6,
   },
 
   chartTitle: {
@@ -1145,32 +1036,27 @@ const styles = StyleSheet.create({
     fontWeight: "500",
   },
 
-  chartHint: {
-    fontSize: 10,
-    marginTop: 4,
-  },
+  chartHint: { fontSize: 12, lineHeight: 18, flexGrow: 1, flexShrink: 1, flexBasis: 140 },
 
   chartPicker: {
     alignItems: "center",
     borderRadius: 12,
     flexDirection: "row",
     gap: 6,
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-  },
-
-  chartPickerLabel: {
-    fontSize: 9,
-    fontWeight: "700",
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    minHeight: 44,
+    borderWidth: 1,
   },
 
   chartPickerValue: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: "700",
   },
 
   chartTotal: {
-    fontSize: 13,
+    flexShrink: 1,
+    fontSize: 18,
     fontWeight: "700",
   },
 
@@ -1320,32 +1206,6 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
 
-  pickerContainer: {
-    alignItems: "center",
-    borderTopWidth: 1,
-    justifyContent: "center",
-    paddingVertical: 8,
-  },
-
-  pickerHeader: {
-    alignItems: "center",
-    flexDirection: "row",
-    justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    width: "100%",
-  },
-
-  pickerTitle: {
-    fontSize: 14,
-    fontWeight: "700",
-  },
-
-  pickerDoneText: {
-    fontSize: 14,
-    fontWeight: "700",
-  },
-
   modal: {
     backgroundColor: "rgba(25,20,18,0.18)",
     flex: 1,
@@ -1365,7 +1225,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     elevation: 5,
     overflow: "hidden",
-    width: 160,
+    padding: 6,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.12,
+    shadowRadius: 16,
   },
 
   menuItem: {

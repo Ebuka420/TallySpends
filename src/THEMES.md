@@ -1,8 +1,8 @@
 # TallySpends accent themes
 
-Current visual policy (20 October 2026): white is an integral part of the app.
-Themes primarily change buttons, accents, selected controls, icons, chart accents
-and restrained logo ink. They do not recolour every screen or dashboard card.
+Current visual policy (4 December 2026): the selected theme applies consistently
+to buttons, accents, selected controls, icons, wallet cards, carousel backgrounds,
+chart accents and logo ink. White remains the base surface in light mode.
 
 ## Stable surfaces
 
@@ -12,17 +12,15 @@ surface system. Light/Dark/System appearance remains independent of the selected
 accent, and Aurora Violet remains the default. Base motion and shadow intensity
 are shared rather than changing the whole atmosphere for each accent.
 
-Dashboard wallet/bank cards and HomeCarousel insight/planning cards use
-getDashboardPalette(mode), independent of theme selection. The overview wallet
-keeps its original light surface/dark counterpart. Bank cards retain bank brand
-colours and official logos. Insight/Ajo/savings cards retain their established
-pastel tints; text/icon contrast follows appearance, not accent selection.
-Links, controls and indicators outside those cards can use the selected accent.
+The TallySpends wallet uses the selected theme's hero colours and logo ink.
+HomeCarousel insight/planning cards use the active palette for their backgrounds,
+icons, links, empty states and pagination. Individual cards do not override these
+with fixed purple tints. Bank cards retain institution colours and official logos.
 
 ## Main files
 
 - src/theme.ts: shared neutral surfaces, eight accent sets, semantic status colours,
-  fixed dashboard palette, logo ink, interpolation and compatibility exports.
+  themed wallet colours, logo ink, interpolation and compatibility exports.
 - src/appearance.ts: shared preference snapshot, single hydration, immediate
   selection and serialized saves using existing storage keys. Failed saves report
   that the current selection is a preview; selecting it again retries saving.
@@ -34,9 +32,9 @@ Links, controls and indicators outside those cards can use the selected accent.
 - components/DynamicLogo.tsx: neutral framing and restrained shadow around the mark.
 - app/settings-themes.tsx: white/neutral preview cards, original logo, accent palette,
   miniature UI, mood, selected state and separate appearance controls.
-- components/DashboardBankCarousel.tsx: fixed wallet/bank card appearance.
-- components/HomeCarousel.tsx and PlanningCarousels.tsx: stable insight/Ajo/savings
-  card colours, independent of the selected accent.
+- components/DashboardBankCarousel.tsx: themed wallet and institution-branded bank cards.
+- components/HomeCarousel.tsx and PlanningCarousels.tsx: insight/Ajo/savings
+  card colours follow the selected accent.
 - src/store.ts: delegates appearance to the shared repository; financial logic is
   separate. Profile photo data, editing, storage and rendering were left alone
   during the scope correction at the user's instruction.
@@ -58,7 +56,6 @@ frames across all theme pairs, persistence, rapid saves, delayed hydration and
 storage failures. Previewing or changing accents must never reset account data.
 
 Physical QA: change each accent in Light and Dark; confirm white remains the
-Light base, card colours and photos do not change, buttons/icons update, saved
+Light base, wallet/carousel colours and buttons/icons update, photos remain unchanged, saved
 choices survive restart, and accessibility/reduced motion remain correct.
-Whole-project TypeScript has two pre-existing absoluteFillObject errors in the
-inactive appp snapshot. Device visual/performance checks remain necessary.
+Device visual/performance checks remain necessary.

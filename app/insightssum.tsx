@@ -1,13 +1,14 @@
+import { ScrollingDateRange } from "../components/ScrollingDatePicker";
+import BackButton from "../components/BackButton";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { useThemeTokens } from "../src/ThemeExperience";
 import { SpendingQuestions } from "../components/SpendingQuestions";
 import { spendingSummary } from "../src/insights/summary";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Dimensions,
   Platform,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -29,7 +30,6 @@ if (
 }
 
 export default function InsightsSummaryScreen() {
-  const router = useRouter();
   const { themeMode, transactions, availableBalance, budgetError, loading: isLoading, reloadBudgetWallet } = useAppStore();
   const theme = useThemeTokens();
   const styles = getStyles(theme);
@@ -38,9 +38,6 @@ export default function InsightsSummaryScreen() {
   const [activeTab, setActiveTab] = useState<"week" | "month" | "custom">("month");
 
   // --- CALENDAR DATE PICKER STATES ---
-  const [currentCalendarDate, setCurrentCalendarDate] = useState(
-    new Date(new Date().getFullYear(), new Date().getMonth(), 1),
-  );
   const [startDate, setStartDate] = useState<Date | null>(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [endDate, setEndDate] = useState<Date | null>(new Date());
 
@@ -50,50 +47,6 @@ export default function InsightsSummaryScreen() {
   const data = useMemo(() => spendingSummary(transactions, activeTab, new Date(), startDate, endDate), [transactions, activeTab, startDate, endDate]);
   const heatMapBlocks = data.buckets.map(bucket => bucket.amount === 0 ? (theme.surfaceSoft) : bucket.amount / data.max > .5 ? theme.accent : (theme.accentSoft));
   useEffect(() => { setSelectedBucket(null); }, [data]);
-
-  // Calendar utilities
-  const handleDatePress = (date: Date) => {
-    if (!startDate || (startDate && endDate)) {
-      setStartDate(date);
-      setEndDate(null);
-    } else if (startDate && !endDate) {
-      if (date < startDate) {
-        setStartDate(date);
-      } else {
-        setEndDate(date);
-      }
-    }
-  };
-
-  const changeMonth = (direction: "prev" | "next") => {
-    setCurrentCalendarDate((prev) => {
-      const newMonth =
-        direction === "next" ? prev.getMonth() + 1 : prev.getMonth() - 1;
-      return new Date(prev.getFullYear(), newMonth, 1);
-    });
-  };
-
-  const monthYearHeaderLabel = currentCalendarDate.toLocaleDateString("en-US", {
-    month: "long",
-    year: "numeric",
-  });
-
-  const calendarGridDays = useMemo(() => {
-    const year = currentCalendarDate.getFullYear();
-    const month = currentCalendarDate.getMonth();
-
-    const firstDayIndex = new Date(year, month, 1).getDay();
-    const daysInMonth = new Date(year, month + 1, 0).getDate();
-
-    const grid = [];
-    for (let i = 0; i < firstDayIndex; i++) {
-      grid.push(null);
-    }
-    for (let d = 1; d <= daysInMonth; d++) {
-      grid.push(new Date(year, month, d));
-    }
-    return grid;
-  }, [currentCalendarDate]);
 
   return (
     <SafeAreaView
@@ -106,13 +59,7 @@ export default function InsightsSummaryScreen() {
           { backgroundColor: theme.surface, borderColor: theme.border },
         ]}
       >
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={() => router.canGoBack() ? router.back() : router.replace("/(tabs)")}
-          activeOpacity={0.7}
-        >
-          <Ionicons name="chevron-back" size={24} color={theme.textPrimary} />
-        </TouchableOpacity>
+        <BackButton color={theme.textPrimary} />
         <Text style={[styles.headerTitle, { color: theme.textPrimary }]}>
           Insights Summary
         </Text>
@@ -320,88 +267,8 @@ export default function InsightsSummaryScreen() {
             </View>
           </View>
         ) : (
-          /* --- CUSTOM CALENDAR RANGE PICKER CARD --- */
-          <View
-            style={[
-              styles.calendarCard,
-              { backgroundColor: theme.surface, borderColor: theme.border },
-            ]}
-          >
-            <View style={styles.calendarNavbar}>
-              <TouchableOpacity onPress={() => changeMonth("prev")}>
-                <Ionicons name="chevron-back" size={20} color={theme.textPrimary} />
-              </TouchableOpacity>
-              <Text style={[styles.calendarMonthTitle, { color: theme.textPrimary }]}>
-                {monthYearHeaderLabel}
-              </Text>
-              <TouchableOpacity onPress={() => changeMonth("next")}>
-                <Ionicons name="chevron-forward" size={20} color={theme.textPrimary} />
-              </TouchableOpacity>
-            </View>
-
-            {/* Weekday Strip Headers */}
-            <View style={styles.calendarWeekdaysRow}>
-              {["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map((day, index) => (
-                <Text
-                  key={index}
-                  style={[styles.calendarWeekdayLabel, { color: theme.textSecondary }]}
-                >
-                  {day}
-                </Text>
-              ))}
-            </View>
-
-            {/* Calendar Numbers Grid */}
-            <View style={styles.calendarDaysGrid}>
-              {calendarGridDays.map((dateItem, idx) => {
-                if (!dateItem) {
-                  return (
-                    <View
-                      key={`empty-${idx}`}
-                      style={styles.calendarDayCellEmpty}
-                    />
-                  );
-                }
-
-                const isStart =
-                  startDate &&
-                  dateItem.toDateString() === startDate.toDateString();
-                const isEnd =
-                  endDate && dateItem.toDateString() === endDate.toDateString();
-                const isInRange =
-                  startDate &&
-                  endDate &&
-                  dateItem > startDate &&
-                  dateItem < endDate;
-
-                return (
-                  <TouchableOpacity
-                    key={dateItem.toISOString()}
-                    onPress={() => handleDatePress(dateItem)}
-                    style={[
-                      styles.calendarDayCell,
-                      isStart && [styles.calendarDayCellStart, { backgroundColor: theme.accent }],
-                      isEnd && [styles.calendarDayCellEnd, { backgroundColor: theme.accent }],
-                      isInRange && [
-                        styles.calendarDayCellInRange,
-                        { backgroundColor: isDark ? "rgba(255,255,255,0.08)" : theme.accentSoft },
-                      ],
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.calendarDayText,
-                        { color: theme.textPrimary },
-                        (isStart || isEnd) && styles.calendarDayTextActive,
-                      ]}
-                    >
-                      {dateItem.getDate()}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </View>
+          <ScrollingDateRange start={startDate ?? new Date()} end={endDate ?? startDate ?? new Date()} theme={theme}
+            onChange={(start, end) => { setStartDate(start); setEndDate(end); }} />
         )}
 
         {/* --- HEATMAP PATTERNS WIDGET --- */}
@@ -461,7 +328,7 @@ const getStyles = (theme: import("../src/theme").ThemePalette) => StyleSheet.cre
   backButton: {
     padding: 4,
   },
-  headerTitle: {
+  headerTitle: { flexShrink: 1, textAlign: "center",
     fontSize: 18,
     fontWeight: "700",
   },
@@ -579,69 +446,6 @@ const getStyles = (theme: import("../src/theme").ThemePalette) => StyleSheet.cre
     fontSize: 12,
     fontWeight: "500",
   },
-  calendarCard: {
-    borderRadius: 16,
-    padding: 12,
-    borderWidth: 1,
-    marginBottom: 20,
-    overflow: "hidden",
-  },
-  calendarNavbar: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 12,
-    paddingHorizontal: 4,
-  },
-  calendarMonthTitle: {
-    fontSize: 14,
-    fontWeight: "700",
-  },
-  calendarWeekdaysRow: {
-    flexDirection: "row",
-    width: "100%",
-    marginBottom: 6,
-  },
-  calendarWeekdayLabel: {
-    width: "14.285%",
-    textAlign: "center",
-    fontSize: 12,
-    fontWeight: "600",
-  },
-  calendarDaysGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    width: "100%",
-  },
-  calendarDayCell: {
-    width: "14.285%",
-    height: 36,
-    justifyContent: "center",
-    alignItems: "center",
-    marginVertical: 2,
-    borderRadius: 18,
-  },
-  calendarDayCellEmpty: {
-    width: "14.285%",
-    height: 36,
-  },
-  calendarDayCellStart: {
-    borderRadius: 18,
-  },
-  calendarDayCellEnd: {
-    borderRadius: 18,
-  },
-  calendarDayCellInRange: {
-    borderRadius: 0,
-  },
-  calendarDayText: {
-    fontSize: 13,
-    fontWeight: "500",
-  },
-  calendarDayTextActive: {
-    color: "#FFFFFF",
-    fontWeight: "700",
-  },
   patternsWidgetHighlightTextEmphasis: {
     fontSize: 15,
     fontWeight: "700",
@@ -655,14 +459,15 @@ const getStyles = (theme: import("../src/theme").ThemePalette) => StyleSheet.cre
   gridHeatMapMatrixWrapper: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 8,
+    rowGap: 8,
+    columnGap: 0,
     padding: 16,
     borderRadius: 12,
     borderWidth: 1,
     justifyContent: "space-between",
   },
   gridHeatMapIndividualCell: {
-    width: (SCREEN_WIDTH - 32 - 32 - 48) / 7,
+    width: "12%",
     height: 24,
     borderRadius: 4,
   },

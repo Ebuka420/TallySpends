@@ -1,11 +1,12 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { ApiRequest } from "../network";
 import { validatePayment, walletApi, WalletServiceError, type PaymentDraft, type PaymentReceipt } from "./api";
+import { persistAccountData } from "../security/accountDataGuard";
 export type SavedPayment = { key: string; draft: PaymentDraft; createdAt: string; state: "ready" | "unknown" | "Pending" | "Completed" | "Failed" | "Rejected"; receipt?: PaymentReceipt; error?: string };
 const storageKey = (owner: string) => "ts_wallet_payment_v1_" + encodeURIComponent(owner);
 const locks = new Set<string>();
 export const paymentUnresolved = (payment: SavedPayment) => ["ready", "unknown", "Pending"].includes(payment.state);
-async function save(owner: string, payment: SavedPayment) { await AsyncStorage.setItem(storageKey(owner), JSON.stringify(payment)); return payment; }
+async function save(owner: string, payment: SavedPayment) { await persistAccountData(owner, () => AsyncStorage.setItem(storageKey(owner), JSON.stringify(payment))); return payment; }
 export async function loadPayment(owner: string): Promise<SavedPayment | null> {
   const raw = await AsyncStorage.getItem(storageKey(owner));
   if (!raw) return null;
@@ -42,14 +43,18 @@ export async function submitPayment(owner: string, payment: SavedPayment, reques
     // lose the original key or accidentally produce a new payment on restart.
     await save(owner, { ...current, state: "unknown" });
     try {
-      if (current.draft.kind === "bank" && (checkOnly || current.state !== "ready")) receipt = await walletApi.status(current.key, request);
-      if (!receipt && checkOnly && current.draft.kind === "bank") return await save(owner, { ...current, state: "unknown", error: "The transfer isn't visible yet. Retry the saved transfer with the same reference." });
+      if ((current.draft.kind === "bank" && (checkOnly || current.state !== "ready"))
+        || (current.draft.kind === "user" && (checkOnly || current.state === "Pending"))) {
+        receipt = await walletApi.status(current.key, request, current.draft.kind);
+      }
+      if (!receipt && checkOnly) return await save(owner, { ...current, state: "unknown", error: "The transfer isn't visible yet. Retry the saved payment with the same reference." });
       if (!receipt) receipt = await walletApi.pay(current.draft, current.key, request);
       const state = receipt.status === "InsufficientFunds" || receipt.status === "RecipientNotVerified" ? "Rejected" : receipt.status;
       return await save(owner, { ...current, state, receipt, error: undefined });
     } catch (error) {
-      const definitive = error instanceof WalletServiceError && [400, 403, 404].includes(error.status);
-      return await save(owner, { ...current, state: definitive ? "Rejected" : "unknown", error: error instanceof Error ? error.message : "The payment result is not confirmed. Check this payment again." });
+      const definitive = error instanceof WalletServiceError && [400, 403, 404, 409, 422].includes(error.status);
+      const isFailed = error instanceof WalletServiceError && error.status === 502;
+      return await save(owner, { ...current, state: isFailed ? "Failed" : definitive ? "Rejected" : "unknown", error: error instanceof Error ? error.message : "The payment result is not confirmed. Check this payment again." });
     }
   } finally { locks.delete(owner); }
 }

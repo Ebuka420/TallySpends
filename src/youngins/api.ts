@@ -1,5 +1,5 @@
 import { API_URL } from "../api";
-import { refreshSession, sessionHasExpired, SessionExpiredError } from "../session";
+import { refreshSession, expireSession, sessionHasExpired, SessionExpiredError } from "../session";
 import { parseList, parseReceipt, validateDraft, type PrivacyNotice, type YounginsDraft, type YounginsProfile } from "./model";
 import { requireYounginsReadiness } from "./readiness";
 
@@ -56,6 +56,7 @@ export function createYounginsRequest(session: YounginsSession, signal: AbortSig
         ? "Couldn't confirm the request. Check your Youngins profiles before submitting again."
         : "Couldn't connect to Youngins. Check your connection and try again.");
     }
+    if (response.status === 401) { await expireSession(); throw new SessionExpiredError(); }
     if (!response.ok) {
       // Never show raw server messages: validation errors can echo sensitive NIN.
       throw new Error(response.status === 401 ? "Your session has expired. Sign in again to continue."

@@ -1,4 +1,3 @@
-import { useRouter } from "expo-router";
 import { useRef, useState } from "react";
 import SetupFrame, { SetupOption } from "../../components/onboarding/SetupFrame";
 import OnboardingReveal from "../../components/OnboardingReveal";
@@ -9,9 +8,8 @@ const OPTIONS = [
   { id: "unemployed", title: "Unemployed", subtitle: "I'm currently not working", icon: "time-outline" },
   { id: "student", title: "Student", subtitle: "I'm currently studying", icon: "school-outline" },
 ] as const;
-export default function JobScreen() {
-  const router = useRouter();
-  const { employmentStatus, setEmploymentStatus } = useAppStore();
+export default function JobScreen({ onNext, onPrevious }: { onNext?: () => void; onPrevious?: () => void } = {}) {
+  const { employmentStatus, setEmploymentStatus, saveSetupStage, setupReady, setupError } = useAppStore();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const saving = useRef(false);
@@ -22,8 +20,15 @@ export default function JobScreen() {
     catch { setError("Couldn't save your status. Select it again to retry."); }
     finally { saving.current = false; setBusy(false); }
   };
-  return <SetupFrame step={2} visual={3} eyebrow="A LITTLE ABOUT YOU" title={"A clearer picture\nof your everyday."} description="What best describes your current status? This helps us make your experience more relevant to you."
-    button={busy ? "Saving your choice..." : "Continue"} busy={busy} disabled={!employmentStatus || !!error} error={error} onContinue={() => router.push("/onboarding/pin")} onBack={() => router.back()}>
+  const continueSetup = async () => {
+    if (saving.current || !setupReady) return;
+    saving.current = true; setBusy(true); setError("");
+    try { if (onNext) onNext(); else await saveSetupStage("goals"); }
+    catch { setError("Couldn't save your progress. Please try again."); }
+    finally { saving.current = false; setBusy(false); }
+  };
+  return <SetupFrame step={onNext ? 2 : 1} totalSteps={onNext ? 2 : 4} visual={3} eyebrow="A LITTLE ABOUT YOU" title={"A clearer picture\nof your everyday."} description="What best describes your current status? This is optional and saved on this device for your account."
+    button={busy ? "Saving your choice..." : "Continue"} busy={busy} disabled={!setupReady} error={error || setupError} onContinue={() => void continueSetup()} onSkip={() => void continueSetup()} onBack={onPrevious}>
     {OPTIONS.map((option, index) => <OnboardingReveal key={option.id} order={3 + index}><SetupOption {...option} selected={employmentStatus === option.id} disabled={busy} onPress={() => void choose(option.id)} /></OnboardingReveal>)}
   </SetupFrame>;
 }

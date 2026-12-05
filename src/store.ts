@@ -1,28 +1,32 @@
+import { getPersonalization, hasSavedPersonalization, loadPersonalization, savePersonalization, subscribePersonalization } from "./onboarding/personalization";
+import { readStoredSessionTokens } from "./security/tokenStorage";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { beginSession, expireSession, saveSessionTokens, sessionHasExpired, subscribeSessionExpired } from "./session";
-import { clearPendingSms, configureSmsReader } from "../modules/tally-sms-reader";
-import { SMS_CONSENT_KEY, SMS_ENABLED_KEY, SMS_SENDERS_KEY } from "./transactions/smsSync";
-import { registerSession } from "./register";
-import { migrateOnboardingPin, readPin } from "./security/pin";
+import { saveAccessOnlySession, beginSession, expireSession, saveSessionTokens, sessionHasExpired, subscribeSessionExpired } from "./session";
+import { clearLocalPushState } from "./services/pushNotificationService";
+import { clearSmsTrackingForOwner, disableSmsTracking } from "./transactions/smsSync";
+import { createPin, readPin } from "./security/pin";
 import { profileScope } from "./profile/model";
 import { enrollFirstTimeUser } from "./coach/tutorials";
-import { readPendingSignup, clearPendingSignup } from "./security/signup";
 import { useNavigation } from "expo-router";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { clearProfileSession, getProfileSnapshot, loadAccountProfile, publishProfileTokens, subscribeProfile, updateAccountProfile } from "./profile/repository";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { clearProfileSession, getProfileSnapshot, loadAccountProfile, publishProfileIdentity, publishProfileTokens, subscribeProfile, updateAccountProfile } from "./profile/repository";
 import type { ProfileUser } from "./profile/model";
 import type { ProfileAddress } from "./profile/address";
 import { Alert, AppState, useColorScheme } from "react-native";
 import { getNotifications, subscribeNotifications, setNotificationOwner, loadNotifications, changeNotifications } from "./notifications/repository";
-import { operationId, runBudgetCommand, runPlanCommand } from "./budget/repository";
-import { deleteWalletTransaction, getWalletSnapshot, loadWallet, resetWallet, saveWalletTransaction, subscribeWallet, setWalletOwner } from "./budget/repository";
-import { totals, type Wallet } from "./budget/ledger";
+import { operationId, runBudgetCommand, runPlanCommand, deleteWalletTransaction, editWalletTransaction, getWalletSnapshot, loadWallet, resetWallet, saveWalletTransaction, subscribeWallet, setWalletOwner } from "./budget/repository";
+import { type Wallet } from "./budget/ledger";
 import { createBankRequest } from "./banking/backend";
 import { clearTransactionFeed, getTransactionFeedSnapshot, refreshTransactionFeed, subscribeTransactionFeed } from "./transactions/feed";
 import type { ThemeMode } from "./theme";
 import { useAppearance, hydrateAppearance, setThemePreference, setDarkModePreference } from "./appearance";
 import { useVisualTheme } from "./ThemeExperience";
 import { getThemePalette } from "./theme";
+import { assertAccountDataWritable, hasAccountDeletionInProgress, markAccountDeleted, persistAccountData } from "./security/accountDataGuard";
+import { isAccountDeletionTombstoned } from "./security/accountDeletionTombstone";
+import { cleanupDeletedAccount } from "./security/accountDataCleanup";
+import { confirmOnboardingSession, shouldResumeIncompleteSetupBeforePin } from "./onboarding/access";
+import { createApiRequest } from "./network";
 
 
 
@@ -35,8 +39,6 @@ function publishTabBarOpacity(opacity: number) {
 }
 const DEFAULT_CUSTOM_CATEGORIES_STORAGE_KEY = "ts_custom_categories";
 
-const ACCESS_TOKEN_STORAGE_KEY = "ts_access_token";
-const REFRESH_TOKEN_STORAGE_KEY = "ts_refresh_token";
 const USER_STORAGE_KEY = "ts_user";
 
 const getCustomCategoriesStorageKey = (
@@ -72,6 +74,10 @@ const setGlobalAuth = (status: boolean) => {
 };
 
 subscribeSessionExpired(() => {
+  const owner = getProfileSnapshot().scope;
+  void clearLocalPushState().catch(() => {});
+  if (owner) void clearSmsTrackingForOwner(owner).catch(() => { /* Cleanup marker persists for retry. */ });
+  else void disableSmsTracking().catch(() => { /* Cleanup marker persists for retry. */ });
   clearProfileSession(true);
   clearTransactionFeed();
   setGlobalAuth(false);
@@ -123,19 +129,35 @@ export function useAppStore() {
   useEffect(() => {
     let active = true;
     setCustomCategoriesState([]);
-    if (accountProfile.scope) void AsyncStorage.getItem(getCustomCategoriesStorageKey(accountProfile.scope)).then(raw => {
-      if (!active) return;
+    const owner = accountProfile.scope;
+    if (owner) void AsyncStorage.getItem(getCustomCategoriesStorageKey(owner)).then(raw => {
+      if (!active || getProfileSnapshot().scope !== owner) return;
+      try { assertAccountDataWritable(owner); } catch { return; }
       try { const parsed = raw ? JSON.parse(raw) : []; if (Array.isArray(parsed)) setCustomCategoriesState(parsed.filter(value => typeof value === "string")); } catch { /* Ignore corrupt preferences. */ }
     });
     return () => { active = false; };
   }, [accountProfile.scope]);
 
   const [savedCards, setSavedCards] = useState<any[]>([]);
+  useEffect(() => { setSavedCards([]); }, [accountProfile.scope]);
 
-  const [onboardingGoals, setOnboardingGoalsState] = useState<string[]>([]);
-  const [employmentStatus, setEmploymentStatusState] = useState<string | null>(
-    null,
-  );
+  const [setupOwner, setSetupOwner] = useState<string | null>(null);
+  const [setupError, setSetupError] = useState("");
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const owner = accountProfile.scope;
+      if (owner) await loadPersonalization(owner);
+      if (alive) { setSetupOwner(owner); setSetupError(""); }
+    })().catch(() => { if (alive) setSetupError("Couldn't load your saved setup. Reopen this screen to retry."); });
+    return () => { alive = false; };
+  }, [accountProfile.scope]);
+  const safeSetupOwner = setupOwner && setupOwner === accountProfile.scope ? setupOwner : null;
+    const setupLoading = !!accountProfile.scope && !safeSetupOwner;
+  const getCurrentPersonalization = useCallback(() => getPersonalization(safeSetupOwner), [safeSetupOwner]);
+  const personalization = useSyncExternalStore(subscribePersonalization, getCurrentPersonalization, getCurrentPersonalization);
+  const setupIncomplete = hasSavedPersonalization(safeSetupOwner) && !personalization.completed;
+  const onboardingGoals = personalization.goals, employmentStatus = personalization.employment;
 
   const [isAuthenticated, setIsAuthenticated] = useState(globalIsAuthenticated);
 
@@ -160,7 +182,7 @@ export function useAppStore() {
     }
   }, []);
 
-  useEffect(() => { void reloadBudgetWallet(false); }, [accountProfile.scope, reloadBudgetWallet]);
+  useEffect(() => { void Promise.resolve().then(() => reloadBudgetWallet(false)); }, [accountProfile.scope, reloadBudgetWallet]);
 
   useEffect(() => {
     authListeners.push(setIsAuthenticated);
@@ -172,10 +194,21 @@ export function useAppStore() {
     };
   }, []);
 
-const loadStoredNotifications = useCallback(loadNotifications, []);
+const loadStoredNotifications = useCallback(() => loadNotifications(), []);
 
 const loadData = useCallback(async () => {
     try {
+      const cachedUser = await AsyncStorage.getItem(USER_STORAGE_KEY);
+      if (cachedUser) {
+        let user: ProfileUser | null = null;
+        try { user = JSON.parse(cachedUser); } catch { user = null; }
+        const owner = profileScope(user);
+        if (owner && await isAccountDeletionTombstoned(owner)) {
+          if (!getProfileSnapshot().scope || getProfileSnapshot().scope === owner) await expireSession();
+          await cleanupDeletedAccount(owner, user?.email || "", user?.tallyTag || "");
+          return;
+        }
+      }
       await reloadBudgetWallet(false);
 
 
@@ -186,12 +219,9 @@ const loadData = useCallback(async () => {
         TAB_BAR_OPACITY_STORAGE_KEY,
       );
 
-      const storedAccessToken = await AsyncStorage.getItem(
-        ACCESS_TOKEN_STORAGE_KEY,
-      );
-      const storedRefreshToken = await AsyncStorage.getItem(
-        REFRESH_TOKEN_STORAGE_KEY,
-      );
+      const storedTokens = await readStoredSessionTokens();
+      const storedAccessToken = storedTokens?.token ?? null;
+      const storedRefreshToken = storedTokens?.refreshToken ?? null;
       const legacyUsers = await AsyncStorage.getItem("ts_registered_users");
       if (legacyUsers) {
         try {
@@ -209,6 +239,7 @@ const loadData = useCallback(async () => {
       const storedCustomCategories = profile.scope
         ? await AsyncStorage.getItem(getCustomCategoriesStorageKey(profile.scope)) : null;
       const storedCards = profile.scope ? await AsyncStorage.getItem("ts_cards_v2_" + encodeURIComponent(profile.scope)) : null;
+      if (profile.scope !== getProfileSnapshot().scope) return;
       if (storedTabBarOpacity !== null) {
         const parsedOpacity = Number(storedTabBarOpacity);
 
@@ -221,8 +252,15 @@ const loadData = useCallback(async () => {
 
       setAccessTokenState(profile.token ?? storedAccessToken ?? null);
       setRefreshTokenState(profile.refreshToken ?? storedRefreshToken ?? null);
-      // A saved server session returns to the app lock, not the sign-up screen.
-      if (!sessionHasExpired() && profile.scope && getProfileSnapshot().scope === profile.scope && (getProfileSnapshot().token || getProfileSnapshot().refreshToken)) setGlobalAuth(true);
+      // Incomplete account setup before PIN creation must resume the signup
+      // route; sessions with an existing PIN still return through the lock.
+      if (!sessionHasExpired() && profile.scope && getProfileSnapshot().scope === profile.scope && (getProfileSnapshot().token || getProfileSnapshot().refreshToken)) {
+        const progress = await loadPersonalization(profile.scope);
+        const hasPin = !!await readPin(profile.scope);
+        const setupIncomplete = hasSavedPersonalization(profile.scope) && !progress.completed;
+        const setupBeforePin = shouldResumeIncompleteSetupBeforePin({ incomplete: setupIncomplete, hasPin });
+        if (profile.scope === getProfileSnapshot().scope) setGlobalAuth(!setupBeforePin);
+      }
 
       if (storedCustomCategories && profile.scope === getProfileSnapshot().scope) {
         try {
@@ -231,16 +269,16 @@ const loadData = useCallback(async () => {
           if (Array.isArray(parsedCategories)) {
             setCustomCategoriesState(parsedCategories);
           }
-        } catch (error) {
-          console.warn("Failed to parse custom categories", error);
+        } catch {
+          console.warn("Failed to parse custom categories");
         }
       }
 
-      setSavedCards(storedCards ? JSON.parse(storedCards) : []);
+      if (profile.scope === getProfileSnapshot().scope) setSavedCards(storedCards ? JSON.parse(storedCards) : []);
 
       await loadStoredNotifications();
-    } catch (error) {
-      console.error("Failed to load store data", error);
+    } catch {
+      console.error("Failed to load store data");
     } finally {
       setLoading(false);
     }
@@ -263,27 +301,46 @@ const loadData = useCallback(async () => {
       user?: ProfileUser,
       options: { activate?: boolean } = {},
     ) => {
-      if (user) { await beginSession(); clearProfileSession(); }
+      const userOwner = user ? profileScope(user) : null;
+      if (hasAccountDeletionInProgress()) throw new Error("Account deletion is in progress. Please wait before signing in again.");
+      if (user) assertAccountDataWritable(userOwner || "");
+      if (userOwner && await isAccountDeletionTombstoned(userOwner)) {
+        markAccountDeleted(userOwner);
+        throw new Error("This account has been deleted.");
+      }
+      if (user) { await disableSmsTracking(); await clearLocalPushState(); await beginSession(); clearProfileSession(); }
       else if (sessionHasExpired()) throw new Error("Your session has expired. Sign in again.");
       if (accessToken && refreshToken) {
-        const current = await saveSessionTokens({ token: accessToken, refreshToken });
+        const tokens = { token: accessToken, refreshToken };
+        const save = () => saveSessionTokens(tokens);
+        const current = userOwner ? await persistAccountData(userOwner, save) : await save();
         accessToken = current.token; refreshToken = current.refreshToken;
       }
       if (accessToken) {
+        if (!refreshToken) {
+          const token = accessToken;
+          const save = () => saveAccessOnlySession(token);
+          if (userOwner) await persistAccountData(userOwner, save);
+          else await save();
+        }
         setAccessTokenState(accessToken);
-        if (!refreshToken) await AsyncStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, accessToken);
       }
 
       if (refreshToken) {
         setRefreshTokenState(refreshToken);
       } else if (user) {
         setRefreshTokenState(null);
-        await AsyncStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
       }
       if (accessToken) publishProfileTokens(accessToken, refreshToken);
 
       if (user) {
-        await AsyncStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
+        const owner = userOwner;
+        if (!owner) throw new Error("Couldn't identify the signed-in account.");
+        await persistAccountData(owner, () => AsyncStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user)));
+        publishProfileIdentity(user);
+        await loadPersonalization(owner);
+        setSetupOwner(owner);
+        setSetupError("");
         void loadAccountProfile(true);
       }
 
@@ -294,17 +351,11 @@ const loadData = useCallback(async () => {
 
   const logout = useCallback(async () => {
     await expireSession();
-    try { await configureSmsReader(false, false, []); await clearPendingSms(); } catch { /* Native SMS reader is Android-only and may not exist in Expo Go. */ }
-    await AsyncStorage.multiRemove([SMS_CONSENT_KEY, SMS_ENABLED_KEY, SMS_SENDERS_KEY]);
     clearProfileSession(true);
     setAccessTokenState(null);
     setRefreshTokenState(null);
 
-    await AsyncStorage.multiRemove([
-      ACCESS_TOKEN_STORAGE_KEY,
-      REFRESH_TOKEN_STORAGE_KEY,
-      USER_STORAGE_KEY,
-    ]);
+    await AsyncStorage.removeItem(USER_STORAGE_KEY);
 
     setGlobalAuth(false);
   }, []);
@@ -322,12 +373,14 @@ const loadData = useCallback(async () => {
     try {
       const request = createBankRequest({ token: currentToken, refreshToken: currentRefreshToken,
         saveTokens: async (nextToken, nextRefreshToken) => { await login(nextToken, nextRefreshToken); } }, controller.signal);
-      return await refreshTransactionFeed(owner, request, force);
+      const records = await refreshTransactionFeed(owner, request, force);
+      if (force) await reloadBudgetWallet(true);
+      return records;
     } finally {
       clearTimeout(timeout);
       externalSignal?.removeEventListener("abort", abort);
     }
-  }, [accountProfile.scope, accountProfile.token, accountProfile.refreshToken, accessToken, refreshToken, isAuthenticated, login]);
+  }, [accountProfile.scope, accountProfile.token, accountProfile.refreshToken, accessToken, refreshToken, isAuthenticated, login, reloadBudgetWallet]);
 
   useEffect(() => {
     if (!isAuthenticated || !accountProfile.scope) {
@@ -350,6 +403,27 @@ const loadData = useCallback(async () => {
     publishTabBarOpacity(nextOpacity);
   }, []);
 
+  const validateOnboardingSession = useCallback(async () => {
+    const snapshot = getProfileSnapshot();
+    const owner = snapshot.scope;
+    if (!owner || (!snapshot.token && !snapshot.refreshToken)) throw new Error("Your session expired. Sign in again to continue setup.");
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    try {
+      const request = createApiRequest({
+        token: snapshot.token,
+        refreshToken: snapshot.refreshToken,
+        saveTokens: async (token, refresh) => {
+          if (getProfileSnapshot().scope !== owner) throw new Error("Your account changed. Please sign in again.");
+          await login(token, refresh, undefined, { activate: globalIsAuthenticated });
+        },
+      }, controller.signal);
+      await confirmOnboardingSession(owner, () => getProfileSnapshot().scope, request);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }, [login]);
+
   const setUsername = useCallback(async (value: string) => { await updateAccountProfile({ tallyTag: value.replace(/^@+/, "").trim() }, undefined, accountProfile.scope); }, [accountProfile.scope]);
   const setProfileFullName = useCallback(async (value: string) => { await updateAccountProfile({ fullName: value }, undefined, accountProfile.scope); }, [accountProfile.scope]);
   const setProfilePhoneNumber = useCallback(async (value: string) => { await updateAccountProfile({ phoneNumber: value }, undefined, accountProfile.scope); }, [accountProfile.scope]);
@@ -358,8 +432,8 @@ const loadData = useCallback(async () => {
   const setProfileDob = useCallback(async (value: string) => { await updateAccountProfile({ dob: value }, undefined, accountProfile.scope); }, [accountProfile.scope]);
   const setProfileAddress = useCallback(async (value: ProfileAddress) => { await updateAccountProfile({ address: value }, undefined, accountProfile.scope); }, [accountProfile.scope]);
   const setProfileTallyTag = useCallback(async (value: string) => { await updateAccountProfile({ tallyTag: value.replace(/^@+/, "").trim() }, undefined, accountProfile.scope); }, [accountProfile.scope]);
-  const setProfileImage = useCallback(async (value: string | null, name = "profile.jpg", type = "image/jpeg") => {
-    if (value) await updateAccountProfile({}, { uri: value, name, type }, accountProfile.scope);
+  const setProfileImage = useCallback(async (value: string | null, name = "profile.jpg", type = "image/jpeg", width?: number, height?: number) => {
+    if (value) await updateAccountProfile({}, { uri: value, name, type, width, height }, accountProfile.scope);
     else await updateAccountProfile({ avatarUrl: null }, undefined, accountProfile.scope);
   }, [accountProfile.scope]);
   const addCustomCategory = useCallback(
@@ -370,15 +444,12 @@ const loadData = useCallback(async () => {
 
       const storageKey = getCustomCategoriesStorageKey(accountProfile.scope || "signed-out");
 
-      setCustomCategoriesState((prev) => {
-        const next = prev.includes(trimmed) ? prev : [...prev, trimmed];
-
-        AsyncStorage.setItem(storageKey, JSON.stringify(next));
-
-        return next;
-      });
+      assertAccountDataWritable(accountProfile.scope);
+      const next = customCategories.includes(trimmed) ? customCategories : [...customCategories, trimmed];
+      await persistAccountData(accountProfile.scope, () => AsyncStorage.setItem(storageKey, JSON.stringify(next)));
+      if (accountProfile.scope === getProfileSnapshot().scope) setCustomCategoriesState(next);
     },
-    [accountProfile.scope],
+    [accountProfile.scope, customCategories],
   );
 
   const deleteCustomCategory = useCallback(
@@ -389,15 +460,12 @@ const loadData = useCallback(async () => {
 
       const storageKey = getCustomCategoriesStorageKey(accountProfile.scope || "signed-out");
 
-      setCustomCategoriesState((prev) => {
-        const next = prev.filter((item) => item !== trimmed);
-
-        AsyncStorage.setItem(storageKey, JSON.stringify(next));
-
-        return next;
-      });
+      assertAccountDataWritable(accountProfile.scope);
+      const next = customCategories.filter(item => item !== trimmed);
+      await persistAccountData(accountProfile.scope, () => AsyncStorage.setItem(storageKey, JSON.stringify(next)));
+      if (accountProfile.scope === getProfileSnapshot().scope) setCustomCategoriesState(next);
     },
-    [accountProfile.scope],
+    [accountProfile.scope, customCategories],
   );
 
   // ---------------------------------------------------------
@@ -427,7 +495,7 @@ const loadData = useCallback(async () => {
     } catch (error) { Alert.alert('Transaction not confirmed', error instanceof Error ? error.message : 'Refresh history before trying again.'); return false; }
   }, [reloadTransactions, addNotification]);
   const deleteTransaction = useCallback(async (id: string) => { await deleteWalletTransaction(id); await reloadTransactions(true); }, [reloadTransactions]);
-  const updateTransaction = useCallback(async (_tx: any) => { throw new Error('Editing transactions is not supported yet.'); }, []);
+  const updateTransaction = useCallback(async (id: string, draft: import('./transactions/manual').ManualDraft) => { const result = await editWalletTransaction(id, draft); await reloadTransactions(true); return result; }, [reloadTransactions]);
   const updateBudget = useCallback(async (category: string, limit: number) => runBudgetCommand({ type: 'allocate', allocations: [{ name: category, category, amount: Math.round(limit * 100), startDate: new Date().toISOString().slice(0, 10) }] }, operationId()), []);
   const deleteBudget = useCallback(async (_category: string) => { throw new Error('Deleting budgets is not supported yet.'); }, []);
   const addSavingsGoal = useCallback(async (goal: any) => runPlanCommand({ type: 'create-savings', name: goal.title, kind: 'personal', target: Math.round(goal.target * 100), initial: 0, unlockDate: '', owner: '', tags: [] }, operationId()), []);
@@ -436,9 +504,11 @@ const loadData = useCallback(async () => {
   const resetData = useCallback(async () => { await resetWallet([]); await reloadTransactions(true); }, [reloadTransactions]);
 
   return {
-    availableBalance: budgetWallet ? totals(budgetWallet).available / 100 : 0,
+    availableBalance: budgetWallet?.openingBalance == null ? null : budgetWallet.openingBalance / 100,
     budgetWallet,
-    budgetError,
+    budgetError: budgetError || budgetWallet?.planningErrors?.budget || null,
+    savingsError: budgetError || budgetWallet?.planningErrors?.savings || null,
+    ajoError: budgetError || budgetWallet?.planningErrors?.ajo || null,
     reloadBudgetWallet,
     transactions,
     transactionFeedState: transactionFeed.owner === accountProfile.scope ? transactionFeed.state : "idle" as const,
@@ -452,6 +522,7 @@ const loadData = useCallback(async () => {
     profileImage,
     profileLoading: accountProfile.loading,
     profileSaving: accountProfile.saving,
+    profileUploadProgress: accountProfile.uploadProgress,
     profileError: accountProfile.error,
     refreshProfile: () => loadAccountProfile(true),
     setProfileImage,
@@ -519,88 +590,43 @@ const loadData = useCallback(async () => {
 
     // Onboarding
     onboardingGoals,
+    personalization,
+    setupReady: !!safeSetupOwner && setupIncomplete,
+    setupLoading,
+    setupIncomplete,
+    onboardingStage: personalization.stage,
+    setupError,
+    validateOnboardingSession,
+    saveSetupStage: async (stage: "goals" | "job" | "pin" | "complete") => {
+      if (!safeSetupOwner || !setupIncomplete) throw new Error("Sign in again to continue account setup.");
+      await validateOnboardingSession();
+      await savePersonalization(safeSetupOwner, { stage });
+    },
     setOnboardingGoals: async (goals: string[]) => {
-      await AsyncStorage.setItem("ts_onboarding_goals", JSON.stringify(goals));
-      setOnboardingGoalsState(goals);
+      if (!safeSetupOwner || !setupIncomplete) throw new Error("Sign in again to continue account setup.");
+      await validateOnboardingSession();
+      await savePersonalization(safeSetupOwner, { goals });
     },
     employmentStatus,
-    setEmploymentStatus: async (status: string) => {
-      await AsyncStorage.setItem("ts_employment_status", status);
-      setEmploymentStatusState(status);
+    setEmploymentStatus: async (status: string | null) => {
+      if (!safeSetupOwner || !setupIncomplete) throw new Error("Sign in again to continue account setup.");
+      await validateOnboardingSession();
+      await savePersonalization(safeSetupOwner, { employment: status });
+    },
+    configureOnboardingPin: async (pin: string) => {
+      if (!safeSetupOwner || !setupIncomplete) throw new Error("Sign in again to set your app PIN.");
+      await validateOnboardingSession();
+      await createPin(safeSetupOwner, pin);
+      await savePersonalization(safeSetupOwner, { stage: "complete" });
     },
     completeOnboarding: async () => {
-      try {
-        const pendingSignup = await readPendingSignup();
-        if (!pendingSignup && !getProfileSnapshot().token) throw new Error("Restart account setup or sign in to continue.");
-
-        if (pendingSignup) {
-
-          const email = pendingSignup.email.trim().toLowerCase();
-          const tallyTag = pendingSignup.tallyTag
-            .trim()
-            .replace(/^@+/, "")
-            .toLowerCase();
-          const canonicalTallyTag = `@${tallyTag}`;
-
-          const fullName = pendingSignup.fullName.trim();
-          const phoneNumber = pendingSignup.phoneNumber.trim();
-          const stagedPin = await readPin("email:" + email);
-          const current = getProfileSnapshot();
-          const resumedPin = !stagedPin && current.scope && current.profile.email.trim().toLowerCase() === email
-            ? await readPin(current.scope) : null;
-          if (!stagedPin && !resumedPin) throw new Error("Set your six-digit PIN before finishing setup.");
-
-          const session = await registerSession({
-            fullName, email, tallyTag, phoneNumber, password: pendingSignup.password,
-          });
-          const pinOwner = profileScope({ userId: session.userId, email });
-          if (!pinOwner) throw new Error("Couldn't identify the new account.");
-          // Only accounts completing signup now are eligible for the new-user
-          // coach tutorials. Returning accounts are deliberately not enrolled.
-          await enrollFirstTimeUser(pinOwner).catch(() => {});
-          await migrateOnboardingPin(email, pinOwner);
-          await login(session.accessToken, session.refreshToken, {
-            userId: session.userId, fullName, email, tallyTag, phoneNumber,
-          }, { activate: false });
-
-          const storedUsersRaw = await AsyncStorage.getItem(
-            "ts_registered_users",
-          );
-          const storedUsers = storedUsersRaw ? JSON.parse(storedUsersRaw) : [];
-
-          if (Array.isArray(storedUsers)) {
-            const alreadyExists = storedUsers.some(
-              (user: any) =>
-                (user.email && user.email.toLowerCase() === email) ||
-                (user.tallyTag && user.tallyTag.toLowerCase() === tallyTag),
-            );
-
-            if (!alreadyExists) {
-              storedUsers.push({
-                fullName,
-                tallyTag,
-                email,
-                phoneNumber,
-              });
-
-              await AsyncStorage.setItem(
-                "ts_registered_users",
-                JSON.stringify(storedUsers),
-              );
-            }
-          }
-
-          await clearPendingSignup();
-
-
-        }
-
-        await AsyncStorage.setItem("ts_onboarding_completed", "true");
-        setGlobalAuth(true);
-      } catch (error) {
-        console.error("Failed to complete onboarding", error);
-        throw error;
-      }
+      const owner = safeSetupOwner;
+      if (!owner || !setupIncomplete) throw new Error("Sign in again to continue account setup.");
+      await validateOnboardingSession();
+      if (!await readPin(owner)) throw new Error("Set your six-digit PIN before finishing setup.");
+      await savePersonalization(owner, { stage: "complete", completed: true });
+      await enrollFirstTimeUser(owner).catch(() => {});
+      setGlobalAuth(true);
     },
 
     // Notifications

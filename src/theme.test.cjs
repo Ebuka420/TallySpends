@@ -32,9 +32,20 @@ test('Aurora is the default; themes preserve neutral surfaces, typography and fi
   for(const mode of ['light','dark']) {
     const sage=THEME_PALETTES.sage[mode], forest=THEME_PALETTES.forest[mode];
     assert.notEqual(sage.accent,forest.accent);
-    for(const id of THEME_IDS) for(const key of ['background','surface','surfaceSoft','mutedBackground','border','textPrimary','textSecondary','shadow','hero','heroEnd']) assert.equal(THEME_PALETTES[id][mode][key],THEME_PALETTES.aurora[mode][key]);
+    for(const id of THEME_IDS) for(const key of ['background','surface','surfaceSoft','mutedBackground','border','textPrimary','textSecondary','shadow']) assert.equal(THEME_PALETTES[id][mode][key],THEME_PALETTES.aurora[mode][key]);
     if(mode==='light') assert.equal(sage.surface,'#FFFFFF');
     for(const id of THEME_IDS) for(const status of ['success','warning','danger']) assert.equal(THEME_PALETTES[id][mode][status],sage[status]);
+  }
+});
+test('wallet hero and carousel accents follow each selected theme in both appearances', () => {
+  for (const mode of ['light', 'dark']) {
+    for (const key of ['hero', 'heroEnd', 'accent', 'accentSoft']) {
+      assert.equal(new Set(THEME_IDS.map(id => getThemePalette(id, mode)[key])).size, THEME_IDS.length, `${mode} ${key} must follow the selected theme`);
+    }
+    for (const id of THEME_IDS) {
+      const palette = getThemePalette(id, mode);
+      assert.ok(contrast(palette.accent, palette.accentSoft) >= 3, `${id}/${mode} carousel icon contrast`);
+    }
   }
 });
 function fresh(initial={},fail=false,delay=0) {

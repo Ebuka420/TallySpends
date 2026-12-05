@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { answerSpending, type spendingSummary } from "../src/insights/summary";
 import type { ThemePalette } from "../src/theme";
@@ -22,22 +22,21 @@ export function SpendingQuestions({
   onAnswer
 }: {
   data: ReturnType<typeof spendingSummary>;
-  availableBalance: number;
+  availableBalance: number | null;
   theme: ThemePalette;
   dark: boolean;
   disabled: boolean;
   onAnswer: () => void;
 }) {
   const [question, setQuestion] = useState("");
-  const [answer, setAnswer] = useState<ReturnType<typeof answerSpending> | null>(null);
+  const [storedAnswer, setAnswer] = useState<ReturnType<typeof answerSpending> | null>(null);
   const [expanded, setExpanded] = useState(false);
-  useEffect(() => {
-    setAnswer(null);
-    setExpanded(false);
-  }, [data, availableBalance]);
+  const [answeredFor, setAnsweredFor] = useState<{ data: typeof data; balance: number | null } | null>(null);
+  const answer = answeredFor?.data === data && answeredFor.balance === availableBalance ? storedAnswer : null;
   const ask = (value: string) => {
     if (disabled || !value.trim()) return;
     Keyboard.dismiss();
+    setAnsweredFor({ data, balance: availableBalance });
     setAnswer(answerSpending(value.trim(), data, availableBalance));
     setQuestion("");
     setExpanded(false);

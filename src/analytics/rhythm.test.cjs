@@ -43,6 +43,7 @@ test("ties are stated honestly and timezone offsets use the device's local hour"
   const date = "2026-10-01T23:30:00Z";
   const rhythm = spendingRhythm(selected([tx(date)]));
   assert.equal(rhythm.cells[new Date(date).getHours()].count, 1);
+  assert.match(rhythm.note, /timestamps are grouped in/);
   const tied = spendingRhythm(selected([tx("2026-10-05"), tx("2026-10-06")]));
   assert.match(tied.caption, /Mon, Tue are tied/);
 });

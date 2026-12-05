@@ -8,17 +8,35 @@
       "developmentClient": true,
       "distribution": "internal",
       "env": {
-        "EXPO_PUBLIC_MONO_PUBLIC_KEY": "test_pk_v2w7vg6xieq9hxeqqm17"
+        "EXPO_PUBLIC_API_URL": "https://tallyspendapi-staging.up.railway.app",
+        "EXPO_PUBLIC_RECEIPT_OCR_ENABLED": "true"
       }
     },
     "preview": {
       "distribution": "internal",
       "env": {
-        "EXPO_PUBLIC_MONO_PUBLIC_KEY": "test_pk_v2w7vg6xieq9hxeqqm17"
-      }
+        "EXPO_PUBLIC_API_URL": "https://tallyspendapi-staging.up.railway.app"
+      },
+      "android": {
+        "buildType": "apk"
+      },
+      "developmentClient": false,
+      "environment": "preview"
     },
     "production": {
-      "autoIncrement": true
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://tallyspendapi-production.up.railway.app"
+      }
+    },
+    "staging": {
+      "extends": "preview",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://tallyspendapi-staging.up.railway.app",
+        "EXPO_PUBLIC_RECEIPT_OCR_ENABLED": "true",
+        "EXPO_PUBLIC_MONO_PUBLIC_KEY": "test_pk_lexrdyoy9shx3kgqcr3q",
+        "EXPO_PUBLIC_DOJAH_PUBLIC_KEY": "test_pk_dZFf9Kj9fJMuenFwZenDbL38w"
+      }
     }
   },
   "submit": {

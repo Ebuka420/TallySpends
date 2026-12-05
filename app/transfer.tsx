@@ -1,8 +1,11 @@
+import BackButton from "../components/BackButton";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { TransferSteps } from "../components/TransferUI";
 import { useWallet } from "../src/wallet/hooks";
 import { useWalletPayment } from "../src/wallet/usePayment";
 import { amountKobo } from "../src/wallet/api";
 import { paymentUnresolved } from "../src/wallet/payments";
+import { refreshAfterPayment } from "../src/wallet/paymentRefresh";
 import { PaymentStatus } from "../components/WalletScreens";
 import { AmountInput } from "../components/BudgetUI";
 import { Ionicons } from "@expo/vector-icons";
@@ -20,7 +23,6 @@ import {
   KeyboardAvoidingView,
   Modal,
   Platform,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -29,13 +31,19 @@ import {
   View,
 } from "react-native";
 import { useAppStore } from "../src/store";
+import { useRecipientName } from "../src/qr/useRecipientName";
 import { qrApi } from "../src/qr/api";
 import { useQrClient } from "../src/qr/hooks";
 import { parseQrLink, validateRequest, validAmount, type PaymentRequest } from "../src/qr/model";
 
 export default function TransferScreen() {
+  const store = useAppStore();
   const wallet = useWallet();
-  const action = useWalletPayment(wallet.reload);
+  const refreshPaymentData = useCallback(
+    () => refreshAfterPayment(wallet.reload, store.refreshTransactions),
+    [wallet.reload, store.refreshTransactions],
+  );
+  const action = useWalletPayment(refreshPaymentData);
   const router = useRouter();
   const qrClient = useQrClient();
   const params = useLocalSearchParams<{ paymentId?: string; amount?: string; memo?: string; v?: string; qrError?: string }>();
@@ -50,7 +58,7 @@ export default function TransferScreen() {
     setQrBusy(false);
     return () => { focused.current = false; qrGeneration.current++; qrClient.cancel(); qrLock.current = false; };
   }, [qrClient.cancel]));
-  const { theme, isAuthenticated, profileTallyTag } = useAppStore();
+  const { theme, isAuthenticated, profileTallyTag } = store;
   const styles = React.useMemo(() => getStyles(theme), [theme]);
   const [amount, setAmount] = useState("");
   const [memo, setMemo] = useState("");
@@ -70,6 +78,7 @@ export default function TransferScreen() {
   >("amount");
   const [showAddRecipientModal, setShowAddRecipientModal] = useState(false);
   const [newRecipientUsername, setNewRecipientUsername] = useState("");
+  const recipientLookup = useRecipientName(newRecipientUsername, showAddRecipientModal);
   const quickAmounts = [200, 500, 1000, 2000, 5000, 10000];
 
   const scannerAnim = useRef(new Animated.Value(0)).current;
@@ -138,25 +147,20 @@ export default function TransferScreen() {
     return matchesSearch;
   });
 
-  const addRecipient = async () => {
+  const addRecipient = () => {
     const username = newRecipientUsername.trim().replace(/^@/, "");
     if (!isAuthenticated) { Alert.alert("Sign in required", "Sign in before adding a TallySpends recipient."); return; }
     if (username.toLowerCase() === profileTallyTag.replace(/^@+/, "").trim().toLowerCase()) {
       Alert.alert("Cannot add yourself", "Choose another TallySpends user's username."); return;
     }
-    if (qrLock.current) return;
-    qrLock.current = true; setQrBusy(true);
+    const result = recipientLookup.recipient;
+    if (!result || recipientLookup.loading) return;
     const generation = ++qrGeneration.current;
-    try {
-      const result = await qrClient.run(request => /^TSP[A-Z0-9]{8}$/i.test(username.replace(/[\s-]/g, "")) ? qrApi.recipient(username, request) : qrApi.byTag(username, request));
-      if (!focused.current || generation !== qrGeneration.current) return;
-      const recipient = { id: result.publicPaymentId, publicPaymentId: result.publicPaymentId, name: result.fullName, username: result.tallyTag, bank: "TallySpend", initial: result.fullName.slice(0, 2).toUpperCase(), color: "#F0EEFA", textColor: "#20142A", isRecent: false };
-      setVerifiedRecipients(previous => [...previous.filter(item => item.id !== recipient.id), recipient]);
-      setShowAddRecipientModal(false); setNewRecipientUsername("");
-      setSelectedRecipient(recipient); setAmount(""); setMemo(""); setTransferStep("amount");
-      setTimeout(() => { if (focused.current && generation === qrGeneration.current) setShowTransferModal(true); }, 350);
-    } catch (e) { if (focused.current && generation === qrGeneration.current) Alert.alert("Could not verify recipient", (e as Error).message); }
-    finally { if (generation === qrGeneration.current) { qrLock.current = false; setQrBusy(false); } }
+    const recipient = { id: result.publicPaymentId, publicPaymentId: result.publicPaymentId, name: result.fullName, username: result.tallyTag, bank: "TallySpend", initial: result.fullName.slice(0, 2).toUpperCase(), color: "#F0EEFA", textColor: "#20142A", isRecent: false };
+    setVerifiedRecipients(previous => [...previous.filter(item => item.id !== recipient.id), recipient]);
+    setShowAddRecipientModal(false); setNewRecipientUsername("");
+    setSelectedRecipient(recipient); setAmount(""); setMemo(""); setTransferStep("amount");
+    setTimeout(() => { if (focused.current && generation === qrGeneration.current) setShowTransferModal(true); }, 350);
   };
 
   const handleSelectRecipient = (recipient: any) => {
@@ -288,13 +292,7 @@ export default function TransferScreen() {
   return (
     <SafeAreaView style={styles.safeArea}>
       <View style={styles.header}>
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={() => router.back()}
-          activeOpacity={0.7}
-        >
-          <Ionicons name="chevron-back" size={24} color={theme.textPrimary} />
-        </TouchableOpacity>
+        <BackButton color={theme.textPrimary} />
         <Text style={styles.headerTitle}>Transfer</Text>
         <TouchableOpacity
           style={styles.headerQRButton}
@@ -310,12 +308,7 @@ export default function TransferScreen() {
         contentContainerStyle={styles.scrollContainer}
         keyboardShouldPersistTaps="handled"
       >
-        <View style={styles.transferHero}>
-          <View style={styles.transferHeroTop}><View style={styles.transferHeroIcon}><Ionicons name="paper-plane-outline" size={22} color={theme.accent} /></View><View style={styles.transferPill}><View style={styles.transferDot} /><Text style={styles.transferText}>TRANSFER</Text></View></View>
-          <Text style={styles.transferHeroTitle}>Send money simply.</Text>
-          <Text style={styles.transferHeroCopy}>Look up a verified TallyTag or payment ID, or scan a TallySpends QR.</Text>
-          <View style={styles.transferHeroFooter}><Ionicons name="shield-checkmark-outline" size={15} color={theme.accent} /><Text style={styles.transferHeroFootnote}>TallySpends wallet · Instant transfer</Text></View>
-        </View>
+
         <PaymentStatus flow={action} theme={theme} />
         <Text style={styles.sectionTitle}>CHOOSE HOW TO START</Text>
         <View style={styles.actionRow}>
@@ -494,7 +487,7 @@ export default function TransferScreen() {
 
       {/* --- SCANNER MODAL --- */}
       <Modal visible={showScanner} animationType="slide" transparent={false}>
-        <SafeAreaView style={styles.scannerOverlay}>
+        <SafeAreaView style={styles.scannerOverlay} edges={["top", "bottom"]}>
           <View style={styles.scannerHeader}>
             <TouchableOpacity
               style={styles.scannerCloseButton}
@@ -566,21 +559,18 @@ export default function TransferScreen() {
         animationType="slide"
         onRequestClose={() => setShowAddRecipientModal(false)}
       >
-        <SafeAreaView style={styles.fullScreenModal}>
+        <SafeAreaView style={styles.fullScreenModal} edges={["top", "bottom"]}>
           <KeyboardAvoidingView
             style={styles.fullScreenKeyboardAvoider}
             behavior={Platform.OS === "ios" ? "padding" : "height"}
           >
             <View style={styles.fullScreenModalContent}>
               <View style={styles.modalHeader}>
+                <BackButton color={theme.textPrimary} onPress={() => setShowAddRecipientModal(false)} />
                 <Text style={styles.modalTitle}>Add Recipient</Text>
-                <TouchableOpacity
-                  onPress={() => setShowAddRecipientModal(false)}
-                >
-                  <Ionicons name="close-circle" size={24} color="#CCCCCC" />
-                </TouchableOpacity>
+                <View style={{ width: 44 }} />
               </View>
-              <View style={styles.modalBody}>
+              <ScrollView contentContainerStyle={styles.modalBody} keyboardShouldPersistTaps="handled">
                 <Text style={styles.inputLabel}>TallyTag or payment ID</Text>
                 <Text style={styles.modalHelperText}>
                   Enter the complete TallyTag or TSP payment ID to confirm the recipient's name.
@@ -604,16 +594,22 @@ export default function TransferScreen() {
                     onChangeText={setNewRecipientUsername}
                   />
                 </View>
+                {recipientLookup.loading && <ActivityIndicator color={theme.accent} />}
+                {recipientLookup.recipient && <Text style={{ color: theme.success, marginTop: 12 }}>{recipientLookup.recipient.fullName}</Text>}
+                {!!recipientLookup.error && <View style={{ marginTop: 12 }}>
+                  <Text style={{ color: theme.textSecondary }}>{recipientLookup.error}</Text>
+                  <TouchableOpacity onPress={recipientLookup.retry}><Text style={{ color: theme.accent, marginTop: 8 }}>Retry lookup</Text></TouchableOpacity>
+                </View>}
                 <TouchableOpacity
-                  style={[styles.modalConfirmButton, { marginTop: 20 }]}
+                  style={[styles.modalConfirmButton, { marginTop: 20, opacity: recipientLookup.recipient ? 1 : 0.5 }]}
                   onPress={addRecipient}
-                  disabled={qrBusy}
+                  disabled={!recipientLookup.recipient || recipientLookup.loading}
                 >
                   <Text style={styles.modalConfirmButtonText}>
-                    {qrBusy ? "Verifying…" : "Verify recipient"}
+                    {recipientLookup.loading ? "Looking up recipient..." : "Continue"}
                   </Text>
                 </TouchableOpacity>
-              </View>
+              </ScrollView>
             </View>
           </KeyboardAvoidingView>
         </SafeAreaView>
@@ -625,7 +621,7 @@ export default function TransferScreen() {
         animationType="slide"
         onRequestClose={closeTransferFlow}
       >
-        <SafeAreaView style={styles.fullScreenModal}>
+        <SafeAreaView style={styles.fullScreenModal} edges={["top", "bottom"]}>
           <KeyboardAvoidingView
             style={styles.fullScreenKeyboardAvoider}
             behavior={Platform.OS === "ios" ? "padding" : "height"}
@@ -646,18 +642,9 @@ export default function TransferScreen() {
                         }}
                       >
                         <View style={styles.transferHeader}>
-                          <View style={styles.transferHeaderSpacer} />
+                          <BackButton color={theme.textPrimary} onPress={closeTransferFlow} />
                           <Text style={styles.transferTitle}>Send Money</Text>
-                          <TouchableOpacity
-                            style={styles.transferCancelButton}
-                            onPress={closeTransferFlow}
-                          >
-                            <Ionicons
-                              name="close"
-                              size={24}
-                              color={theme.textPrimary}
-                            />
-                          </TouchableOpacity>
+                          <View style={{ width: 44 }} />
                         </View>
 
                         <View style={styles.transferRecipientCard}>
@@ -676,7 +663,7 @@ export default function TransferScreen() {
                               {selectedRecipient.initial}
                             </Text>
                           </View>
-                          <View>
+                          <View style={{ flex: 1, minWidth: 0 }}>
                             <Text style={styles.transferRecipientName}>
                               {selectedRecipient.name}
                             </Text>
@@ -915,10 +902,7 @@ const getStyles = (theme: any) =>
       borderColor: theme.border,
       backgroundColor: theme.background,
     },
-    backButton: {
-      padding: 4,
-    },
-    headerTitle: {
+    headerTitle: { flexShrink: 1, textAlign: "center",
       fontSize: 16,
       fontWeight: "700",
       color: theme.textPrimary,
@@ -934,16 +918,6 @@ const getStyles = (theme: any) =>
       paddingBottom: 40,
       gap: 2,
     },
-    transferHero: { backgroundColor: theme.surface, borderRadius: 23, borderWidth: 1, borderColor: theme.border, padding: 18, marginBottom: 4 },
-    transferHeroTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-    transferHeroIcon: { width: 44, height: 44, borderRadius: 15, backgroundColor: theme.accentSoft, alignItems: "center", justifyContent: "center" },
-    transferPill: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 20, backgroundColor: theme.surfaceSoft },
-    transferDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: theme.accent },
-    transferText: { fontSize: 9, fontWeight: "800", letterSpacing: .8, color: theme.accent },
-    transferHeroTitle: { color: theme.textPrimary, fontSize: 22, fontWeight: "800", letterSpacing: -.4, marginTop: 16 },
-    transferHeroCopy: { color: theme.textSecondary, fontSize: 12, lineHeight: 18, marginTop: 5 },
-    transferHeroFooter: { flexDirection: "row", alignItems: "center", gap: 7, borderTopWidth: 1, borderColor: theme.border, marginTop: 15, paddingTop: 12 },
-    transferHeroFootnote: { color: theme.textSecondary, fontSize: 10, fontWeight: "600" },
     sectionTitle: {
       fontSize: 10,
       fontWeight: "700",
@@ -1242,59 +1216,6 @@ const getStyles = (theme: any) =>
       marginTop: 24,
       lineHeight: 16,
     },
-    simulatorSection: {
-      padding: 20,
-      backgroundColor: "#19171F",
-      borderTopLeftRadius: 24,
-      borderTopRightRadius: 24,
-    },
-    simulatorTitle: {
-      color: theme.accent,
-      fontSize: 12,
-      fontWeight: "700",
-      marginBottom: 10,
-    },
-    simulatorList: {
-      gap: 8,
-      paddingBottom: 4,
-    },
-    simulatorChip: {
-      backgroundColor: "rgba(91, 78, 145, 0.12)",
-      borderWidth: 1,
-      borderColor: "rgba(91, 78, 145, 0.3)",
-      borderRadius: 14,
-      paddingHorizontal: 12,
-      paddingVertical: 6,
-    },
-    simulatorChipText: {
-      color: theme.accent,
-      fontSize: 11,
-      fontWeight: "600",
-    },
-
-    // Modal styling
-    modalBackdrop: {
-      flex: 1,
-      backgroundColor: "rgba(0, 0, 0, 0.4)",
-      justifyContent: "flex-end",
-    },
-    modalContent: {
-      backgroundColor: theme.surface,
-      borderTopLeftRadius: 28,
-      borderTopRightRadius: 28,
-      paddingTop: 8,
-      paddingBottom: Platform.OS === "ios" ? 34 : 20,
-      maxHeight: "92%",
-      paddingHorizontal: 0,
-    },
-    modalPullBar: {
-      width: 36,
-      height: 5,
-      borderRadius: 2.5,
-      backgroundColor: theme.border,
-      alignSelf: "center",
-      marginBottom: 12,
-    },
     modalHeader: {
       flexDirection: "row",
       justifyContent: "space-between",
@@ -1312,106 +1233,11 @@ const getStyles = (theme: any) =>
     modalBody: {
       padding: 20,
     },
-    selectedRecipientHeader: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 12,
-      backgroundColor: theme.mutedBackground,
-      borderRadius: 20,
-      padding: 14,
-      borderWidth: 1,
-      borderColor: theme.border,
-      marginBottom: 16,
-    },
-    selectedAvatar: {
-      width: 48,
-      height: 48,
-      borderRadius: 24,
-      justifyContent: "center",
-      alignItems: "center",
-    },
-    selectedAvatarText: {
-      fontSize: 16,
-      fontWeight: "700",
-    },
-    selectedName: {
-      fontSize: 14,
-      fontWeight: "600",
-      color: theme.textPrimary,
-    },
-    selectedUsername: {
-      fontSize: 11,
-      color: theme.accentSecondary,
-      fontWeight: "600",
-      marginTop: 2,
-    },
-    selectedBank: {
-      fontSize: 10,
-      color: theme.textSecondary,
-      marginTop: 2,
-    },
-    modalBalanceRow: {
-      flexDirection: "row",
-      justifyContent: "space-between",
-      alignItems: "center",
-      marginBottom: 16,
-    },
-    modalBalanceLabel: {
-      fontSize: 12,
-      color: theme.textSecondary,
-    },
-    modalBalanceValue: {
-      fontSize: 13,
-      fontWeight: "700",
-      color: theme.textPrimary,
-    },
     inputLabel: {
       fontSize: 12,
       fontWeight: "600",
       color: theme.textSecondary,
       marginBottom: 8,
-    },
-    modalAmountWrapper: {
-      flexDirection: "row",
-      alignItems: "center",
-      backgroundColor: theme.mutedBackground,
-      borderRadius: 16,
-      paddingHorizontal: 16,
-      height: 56,
-    },
-    modalAmountWrapperError: {
-      borderWidth: 1.5,
-      borderColor: theme.danger,
-    },
-    modalCurrencySymbol: {
-      fontSize: 20,
-      fontWeight: "600",
-      color: theme.textPrimary,
-      marginRight: 4,
-    },
-    modalAmountInput: {
-      flex: 1,
-      fontSize: 20,
-      fontWeight: "600",
-      color: theme.textPrimary,
-    },
-    modalErrorText: {
-      color: theme.danger,
-      fontSize: 11,
-      fontWeight: "500",
-      marginTop: 6,
-      marginLeft: 4,
-    },
-    modalMemoWrapper: {
-      flexDirection: "row",
-      alignItems: "center",
-      backgroundColor: theme.mutedBackground,
-      borderRadius: 16,
-      paddingHorizontal: 14,
-      height: 48,
-    },
-    memoIcon: {
-      marginRight: 8,
     },
     modalHelperText: {
       fontSize: 12,
@@ -1451,160 +1277,10 @@ const getStyles = (theme: any) =>
       shadowRadius: 10,
       elevation: 3,
     },
-    modalConfirmButtonDisabled: {
-      backgroundColor: "#CCCCCC",
-      shadowOpacity: 0,
-      elevation: 0,
-    },
     modalConfirmButtonText: {
       color: theme.onAccent,
       fontSize: 14,
       fontWeight: "700",
-    },
-    quickAmountsRow: {
-      flexDirection: "row",
-      flexWrap: "wrap",
-      gap: 8,
-      marginTop: 12,
-    },
-    quickAmountChip: {
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-      backgroundColor: theme.surfaceSoft,
-      borderRadius: 14,
-      marginRight: 8,
-    },
-    quickAmountText: {
-      fontSize: 12,
-      fontWeight: "700",
-      color: theme.textPrimary,
-    },
-    categoryRow: {
-      flexDirection: "row",
-      flexWrap: "wrap",
-      gap: 8,
-      marginTop: 8,
-    },
-    categoryChip: {
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-      borderRadius: 14,
-      backgroundColor: theme.surfaceSoft,
-      marginRight: 8,
-    },
-    categoryChipActive: {
-      backgroundColor: theme.accent,
-    },
-    addCustomCategoryButton: {
-      marginTop: 10,
-      alignSelf: "flex-start",
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-      borderRadius: 999,
-      backgroundColor: theme.accentSoft,
-    },
-    addCustomCategoryButtonText: {
-      color: theme.accent,
-      fontSize: 12,
-      fontWeight: "700",
-    },
-    categoryLabelRow: {
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "space-between",
-      marginTop: 16,
-    },
-    categoryManageButton: {
-      width: 28,
-      height: 28,
-      borderRadius: 14,
-      backgroundColor: theme.surfaceSoft,
-      justifyContent: "center",
-      alignItems: "center",
-      marginLeft: 8,
-    },
-    categoryManageButtonText: {
-      color: theme.textPrimary,
-      fontSize: 16,
-      fontWeight: "700",
-    },
-    customCategoriesList: {
-      marginTop: 10,
-      backgroundColor: theme.mutedBackground,
-      borderRadius: 14,
-      padding: 10,
-    },
-    customCategoryRow: {
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "space-between",
-      paddingVertical: 6,
-    },
-    customCategoryText: {
-      fontSize: 13,
-      color: theme.textPrimary,
-      fontWeight: "600",
-    },
-    deleteCategoryButton: {
-      paddingHorizontal: 8,
-      paddingVertical: 4,
-      borderRadius: 999,
-      backgroundColor: "#FEE2E2",
-    },
-    deleteCategoryButtonText: {
-      color: theme.danger,
-      fontSize: 13,
-      fontWeight: "700",
-    },
-    clearSelectionButton: {
-      marginTop: 8,
-      alignSelf: "flex-start",
-      paddingHorizontal: 10,
-      paddingVertical: 6,
-      borderRadius: 999,
-      backgroundColor: theme.surfaceSoft,
-    },
-    clearSelectionButtonText: {
-      color: theme.textSecondary,
-      fontSize: 11,
-      fontWeight: "700",
-    },
-    customCategoryInputWrapper: {
-      marginTop: 12,
-      backgroundColor: theme.mutedBackground,
-      borderRadius: 16,
-      paddingHorizontal: 14,
-      paddingVertical: 12,
-    },
-    customCategoryInput: {
-      fontSize: 14,
-      color: theme.textPrimary,
-      paddingVertical: 0,
-    },
-    categoryText: {
-      fontSize: 12,
-      color: theme.textPrimary,
-      fontWeight: "600",
-    },
-    categoryTextActive: {
-      color: theme.onAccent,
-    },
-    addCategoryChip: {
-      backgroundColor: theme.accentSoft,
-      borderWidth: 1,
-      borderColor: theme.accent,
-    },
-    addCategoryChipActive: {
-      backgroundColor: theme.accent,
-      borderColor: theme.accent,
-    },
-    addCategoryChipText: {
-      color: theme.accent,
-      fontSize: 16,
-      fontWeight: "800",
-    },
-    addCategoryChipTextActive: {
-      color: theme.onAccent,
     },
     fullScreenModal: {
       flex: 1,
@@ -1641,11 +1317,6 @@ const getStyles = (theme: any) =>
     },
     transferCancelButton: {
       padding: 8,
-    },
-    transferCancelText: {
-      fontSize: 14,
-      fontWeight: "600",
-      color: theme.textSecondary,
     },
     transferRecipientCard: {
       flexDirection: "row",
@@ -1818,11 +1489,6 @@ const getStyles = (theme: any) =>
       fontWeight: "600",
       color: theme.textPrimary,
     },
-    transferFree: {
-      fontSize: 14,
-      fontWeight: "700",
-      color: theme.success || "#22C55E",
-    },
     transferTotalRow: {
       flexDirection: "row",
       justifyContent: "space-between",
@@ -1871,93 +1537,6 @@ const getStyles = (theme: any) =>
       color: theme.textSecondary,
       marginTop: 2,
     },
-    transferSuccessBody: {
-      flexGrow: 1,
-      alignItems: "center",
-      justifyContent: "center",
-      padding: 24,
-      backgroundColor: theme.background,
-    },
-    transferSuccessIconContainer: {
-      width: 100,
-      height: 100,
-      justifyContent: "center",
-      alignItems: "center",
-      marginBottom: 24,
-      position: "relative",
-    },
-    successCircle: {
-      width: 80,
-      height: 80,
-      borderRadius: 40,
-      backgroundColor: "#34A853",
-      justifyContent: "center",
-      alignItems: "center",
-      shadowColor: "#34A853",
-      shadowOffset: { width: 0, height: 6 },
-      shadowOpacity: 0.2,
-      shadowRadius: 10,
-      elevation: 4,
-    },
-    sparkle: {
-      position: "absolute",
-    },
-    transferSuccessTitle: {
-      fontSize: 22,
-      fontWeight: "800",
-      color: theme.textPrimary,
-      marginBottom: 20,
-    },
-    transferSuccessLabel: {
-      fontSize: 13,
-      color: theme.textSecondary,
-      fontWeight: "600",
-      marginBottom: 4,
-    },
-    transferSuccessAmount: {
-      fontSize: 32,
-      fontWeight: "800",
-      color: theme.textPrimary,
-      marginBottom: 12,
-    },
-    transferSuccessRecipient: {
-      fontSize: 14,
-      color: theme.textSecondary,
-      fontWeight: "600",
-      textAlign: "center",
-      lineHeight: 20,
-      marginBottom: 32,
-    },
-    transferReceiptButton: {
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "center",
-      gap: 8,
-      borderWidth: 1.5,
-      borderColor: theme.accent,
-      borderRadius: 16,
-      height: 52,
-      width: "100%",
-      marginBottom: 12,
-    },
-    transferReceiptText: {
-      fontSize: 14,
-      fontWeight: "700",
-      color: theme.accent,
-    },
-    transferHomeButton: {
-      backgroundColor: theme.accent,
-      borderRadius: 16,
-      height: 52,
-      width: "100%",
-      justifyContent: "center",
-      alignItems: "center",
-    },
-    transferHomeText: {
-      color: theme.onAccent,
-      fontSize: 14,
-      fontWeight: "700",
-    },
     reviewContainer: {
       position: "absolute",
       top: 0,
@@ -1967,6 +1546,4 @@ const getStyles = (theme: any) =>
       backgroundColor: theme.background,
     },
   });
-
-
 

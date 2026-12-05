@@ -1,5 +1,5 @@
 import { API_URL } from "../api";
-import { refreshSession, sessionHasExpired, SessionExpiredError } from "../session";
+import { refreshSession, expireSession, sessionHasExpired, SessionExpiredError } from "../session";
 
 export const FEEDBACK_TAGS = [
   "Budgeting Tools", "Expense Tracking", "Ajo Circles", "User Interface",
@@ -95,6 +95,7 @@ export async function submitFeedback(
   });
   let response = await request();
   if (response.status === 401 && await refresh()) response = await request();
+  if (response.status === 401) { await expireSession(); throw new SessionExpiredError(); }
   if (!response.ok) {
     throw new Error(response.status === 401 ? "Your session has expired. Sign in again to send feedback."
       : response.status === 404 || response.status === 503 ? "Feedback delivery is currently unavailable. Please try again later."

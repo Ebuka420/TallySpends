@@ -49,7 +49,8 @@ export type Wallet = {
   backend?: { budgetId: number | null; period: string; totalAmount: number; totalSpent: number; remaining: number };
   version: 1;
   userId: string;
-  openingBalance: number;
+  openingBalance: number | null;
+  planningErrors?: Partial<Record<"budget" | "savings" | "ajo" | "balance", string>>;
   transactions: Transaction[];
   budgets: Budget[];
   activity: Activity[];
@@ -89,7 +90,7 @@ export type SavingsPlan = {
   updatedAt: string;
 };
 export type AjoCircle = {
-  serverStatus?: { currentPeriod: string; isGroupFullyFormed: boolean; currentPayoutRecipientUserId: number; maxMembers: number; memberCount: number; members: { userId: number; fullName: string; tallyTag: string; payoutPosition: number; contributionStatus: string; paidAt: string | null; missedCount: number }[] };
+  serverStatus?: { currentPeriod: string; isGroupFullyFormed: boolean; currentPayoutRecipientUserId: number; maxMembers: number; memberCount: number; members: { userId: number; fullName: string; tallyTag: string; avatarUri?: string; payoutPosition: number; contributionStatus: string; paidAt: string | null; missedCount: number }[] };
   id: string;
   trackingMode?: "external" | "legacy-demo";
   name: string;

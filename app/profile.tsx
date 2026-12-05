@@ -1,9 +1,12 @@
+import BackButton from "../components/BackButton";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { useEmailVerification } from "../components/EmailVerification";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import * as ImagePicker from "expo-image-picker";
 import { useFocusEffect, useRouter } from "expo-router";
 import React, { useCallback, useRef } from "react";
-import { ActivityIndicator, Alert, Image, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, Alert, Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { loadAccountProfile } from "../src/profile/repository";
 import { useAppStore } from "../src/store";
 import { getSubscriptionSnapshot, subscribeSubscription } from "../src/subscriptions/revenuecat";
@@ -12,7 +15,7 @@ import { TutorialTarget } from "../components/SmartCoachTutorialLayer";
 export default function ProfileScreen() {
   const router = useRouter();
   const { profileImage, setProfileImage, profileFullName, profilePhoneNumber, profileEmail,
-    profileGender, profileDob, profileAddress, profileTallyTag, theme, profileLoading, profileSaving, profileError } = useAppStore();
+    profileGender, profileDob, profileAddress, profileTallyTag, theme, profileLoading, profileSaving, profileUploadProgress, profileError } = useAppStore();
   const styles = getStyles(theme);
   const subscription = React.useSyncExternalStore(subscribeSubscription, getSubscriptionSnapshot, getSubscriptionSnapshot);
   const imageLock = useRef(false);
@@ -32,16 +35,15 @@ export default function ProfileScreen() {
       });
       if (!result.canceled && result.assets?.length) {
         const asset = result.assets[0];
-        await setProfileImage(asset.uri, asset.fileName || "profile.jpg", asset.mimeType || "image/jpeg");
+        await setProfileImage(asset.uri, asset.fileName || "profile.jpg", asset.mimeType || "image/jpeg", asset.width, asset.height);
       }
     } catch (error) {
       Alert.alert("Could not save photo", error instanceof Error ? error.message : "Please try again.");
     } finally { imageLock.current = false; }
   };
   const displayName = profileFullName?.trim() || profileTallyTag || "My Profile";
-  // The current profile response has no NIN field, so identity completion is
-  // unknown and must remain flagged until the backend provides a secure status.
-  const profileNeedsAttention = true;
+  const emailVerification = useEmailVerification();
+  const profileNeedsAttention = emailVerification.status?.emailVerified === false;
   useFocusEffect(useCallback(() => {
     void loadAccountProfile(true);
   }, []));
@@ -61,9 +63,7 @@ export default function ProfileScreen() {
   };
   return <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
     <View style={[styles.header, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-      <TouchableOpacity style={styles.backButton} onPress={() => router.back()} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel="Go back">
-        <Ionicons name="chevron-back" size={24} color={theme.textPrimary} />
-      </TouchableOpacity>
+      <BackButton color={theme.textPrimary} />
       <Text style={[styles.headerTitle, { color: theme.textPrimary }]}>My Profile</Text>
       <View style={styles.placeholderBox} />
     </View>
@@ -86,6 +86,7 @@ export default function ProfileScreen() {
           {profileNeedsAttention && <View accessibilityLabel="Profile incomplete" style={{ position: "absolute", top: 0, right: 0, width: 19, height: 19, borderRadius: 10, backgroundColor: theme.accent, borderWidth: 2, borderColor: theme.surface, alignItems: "center", justifyContent: "center" }}><Text style={{ color: theme.onAccent, fontSize: 11, lineHeight: 13, fontWeight: "900" }}>!</Text></View>}
         </TouchableOpacity>
         <Text style={[styles.profileUsernameText, { color: theme.textPrimary }]}>{displayName}</Text>
+        {profileUploadProgress !== null && <Text accessibilityLiveRegion="polite" style={{ color: theme.textSecondary, fontSize: 12, marginTop: 6 }}>Uploading photo… {profileUploadProgress}%</Text>}
         {profileLoading && <ActivityIndicator color={theme.accent} accessibilityLabel="Refreshing profile" />}
       </View>
       <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
@@ -126,6 +127,7 @@ export default function ProfileScreen() {
           </View>
         </View>)}
       </View>
+      {profileNeedsAttention && <TouchableOpacity accessibilityRole="button" onPress={() => router.push("/verify-email" as never)} style={[styles.card, { backgroundColor: theme.surface, padding: 18 }]}><Text style={{ color: theme.accent }}>Verify your email</Text><Text style={{ color: theme.textSecondary, marginTop: 6 }}>Enter the code we emailed you to confirm your address.</Text></TouchableOpacity>}
       <TutorialTarget id="profile-completion" scrollRef={tutorialScrollRef} scrollOffsetRef={tutorialScrollOffset}>
         <TouchableOpacity accessibilityRole="button" accessibilityLabel="Complete your profile: NIN, BVN and residential address"
           onPress={() => router.push("/complete-profile")} style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border, flexDirection: "row", alignItems: "center", gap: 12 }]}>
@@ -165,7 +167,7 @@ const getStyles = (theme: import("../src/theme").ThemePalette) => StyleSheet.cre
     justifyContent: "center",
     alignItems: "flex-start",
   },
-  headerTitle: {
+  headerTitle: { flexShrink: 1, textAlign: "center",
     fontSize: 17,
     fontWeight: "700",
     color: theme.textPrimary,
@@ -373,5 +375,4 @@ const getStyles = (theme: import("../src/theme").ThemePalette) => StyleSheet.cre
     alignItems: "center",
   },
 });
-
 

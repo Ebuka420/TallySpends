@@ -30,5 +30,5 @@ export function useDashboardAccounts(owner: string, session: BankSession) {
     }).finally(() => clearTimeout(timeout));
     return () => { active = false; clearTimeout(timeout); controller.abort(); };
   }, [owner, revision, authenticated]));
-  return { ...(snapshot.owner === owner ? snapshot : { owner, accounts: [], loading: true, error: null }), retry: () => setRevision(value => value + 1) };
+  return { ...(snapshot.owner === owner ? snapshot : { owner, accounts: [], loading: true, error: null }), removeConfirmed: (id: string) => setSnapshot(previous => previous.owner === owner ? { ...previous, accounts: previous.accounts.filter(account => account.id !== id) } : previous), retry: () => setRevision(value => value + 1) };
 }

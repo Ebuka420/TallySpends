@@ -1,15 +1,16 @@
+import BackButton from "../components/BackButton";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { useThemeTokens } from "../src/ThemeExperience";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
+  Keyboard,
   Alert,
   Linking,
   LayoutAnimation,
   Modal,
   Platform,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -46,7 +47,6 @@ interface ChatMessage {
 }
 
 export default function CustomerServiceScreen() {
-  const router = useRouter();
   const api = useApi();
   const theme = useThemeTokens();
   const styles = useMemo(() => getStyles(theme), [theme]);
@@ -95,6 +95,11 @@ export default function CustomerServiceScreen() {
     if (promptText) {
       handleSendMessage(promptText);
     }
+  };
+
+  const handleCloseChat = () => {
+    Keyboard.dismiss();
+    setShowChatModal(false);
   };
 
   const handleSendMessage = async (textToSend?: string) => {
@@ -149,79 +154,33 @@ export default function CustomerServiceScreen() {
     <SafeAreaView style={styles.container}>
       {/* HEADER */}
       <View style={styles.header}>
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={() => router.back()}
-          activeOpacity={0.7}
-        >
-          <Ionicons name="chevron-back" size={24} color={theme.textPrimary} />
-        </TouchableOpacity>
+        <BackButton color={theme.textPrimary} />
         <Text style={[styles.headerTitle, { color: theme.textPrimary }]}>
-          Customer Support & Help
+          Customer service
         </Text>
-        <View style={{ width: 22 }} />
+        <View style={{ width: 44 }} />
       </View>
 
       <ScrollView
         contentContainerStyle={styles.scrollContainer}
         showsVerticalScrollIndicator={false}
       >
-        {/* Intro Message Banner */}
-        <View style={styles.introCard}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 8 }}>
-            <View style={styles.introIconCircle}>
-              <Ionicons name="headset" size={20} color="#FFFFFF" />
+        <View style={styles.contactOptions}>
+          <TouchableOpacity accessibilityRole="button" onPress={handleEmailSupport} style={styles.contactOption}>
+            <Ionicons name="mail-outline" size={22} color={theme.accent} />
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={{ color: theme.textPrimary, fontWeight: "600", fontSize: 14 }}>Email support</Text>
+              <Text style={{ color: theme.textSecondary, fontSize: 12 }}>Account and payment enquiries</Text>
             </View>
-            <View>
-              <Text style={styles.introTitle}>How can we help you?</Text>
-              <Text style={styles.introStatusText}>Automated help assistant</Text>
-            </View>
-          </View>
-          <Text style={styles.introSubtitle}>
-            Find guidance for common issues below, or email support for account-specific help.
-          </Text>
-        </View>
-
-        {/* Quick Assistance Tiles */}
-        <Text style={styles.sectionHeading}>Quick Assistance</Text>
-        <View style={styles.quickAssistRow}>
-          <TouchableOpacity
-            style={[styles.quickAssistChip, { backgroundColor: theme.surface, borderColor: theme.border }]}
-            onPress={() => handleOpenChatWithPrompt("I need to dispute a transaction.")}
-            activeOpacity={0.75}
-            accessibilityRole="button"
-            accessibilityLabel="Get help with an unrecognized charge"
-          >
-            <View style={styles.quickAssistIcon}>
-              <Ionicons name="shield-checkmark-outline" size={21} color={theme.accent} />
-            </View>
-            <Text style={[styles.quickAssistChipText, { color: theme.textPrimary }]}>Dispute Charge</Text>
+            <Ionicons name="chevron-forward" size={18} color={theme.textSecondary} />
           </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.quickAssistChip, { backgroundColor: theme.surface, borderColor: theme.border }]}
-            onPress={() => handleOpenChatWithPrompt("How do I link a new card or bank account?")}
-            activeOpacity={0.75}
-            accessibilityRole="button"
-            accessibilityLabel="Get help with linked cards and bank accounts"
-          >
-            <View style={styles.quickAssistIcon}>
-              <Ionicons name="card-outline" size={21} color={theme.accent} />
+          <TouchableOpacity accessibilityRole="button" onPress={() => handleOpenChatWithPrompt()} style={[styles.contactOption, { borderTopWidth: 1, borderColor: theme.border }]}>
+            <Ionicons name="chatbubble-outline" size={22} color={theme.accent} />
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={{ color: theme.textPrimary, fontWeight: "600", fontSize: 14 }}>Ask Smart Coach</Text>
+              <Text style={{ color: theme.textSecondary, fontSize: 12 }}>Automated help</Text>
             </View>
-            <Text style={[styles.quickAssistChipText, { color: theme.textPrimary }]}>Card Help</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.quickAssistChip, { backgroundColor: theme.surface, borderColor: theme.border }]}
-            onPress={() => handleOpenChatWithPrompt("I have a question about budget limits and savings.")}
-            activeOpacity={0.75}
-            accessibilityRole="button"
-            accessibilityLabel="Get help with budget limits"
-          >
-            <View style={styles.quickAssistIcon}>
-              <Ionicons name="pie-chart-outline" size={21} color={theme.accent} />
-            </View>
-            <Text style={[styles.quickAssistChipText, { color: theme.textPrimary }]}>Budget Help</Text>
+            <Ionicons name="chevron-forward" size={18} color={theme.textSecondary} />
           </TouchableOpacity>
         </View>
 
@@ -275,54 +234,32 @@ export default function CustomerServiceScreen() {
         })}
 
         {/* Live Support Trigger Footer Option */}
-        <View style={styles.contactCard}>
-          <Ionicons name="chatbubbles" size={26} color={theme.accent} />
-          <View style={styles.contactTextContainer}>
-            <Text style={styles.contactTitle}>Still need assistance?</Text>
-            <Text style={styles.contactSubtitle}>
-              Try automated help or contact us by email.
-            </Text>
-            <TouchableOpacity onPress={handleEmailSupport} accessibilityRole="button" style={styles.faqAskMoreBtn}>
-              <Ionicons name="mail-outline" size={14} color={theme.accent} />
-              <Text style={[styles.faqAskMoreText, { color: theme.accent }]}>Email Support</Text>
-            </TouchableOpacity>
-          </View>
-          <TouchableOpacity
-            style={styles.chatButton}
-            onPress={() => handleOpenChatWithPrompt()}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.chatButtonText}>Ask Coach</Text>
-          </TouchableOpacity>
-        </View>
+
       </ScrollView>
 
       {/* LIVE CHAT MODAL */}
-      <Modal visible={showChatModal} animationType="slide" transparent onRequestClose={() => setShowChatModal(false)}>
+      <Modal visible={showChatModal} animationType="slide" presentationStyle="fullScreen"
+        statusBarTranslucent navigationBarTranslucent onRequestClose={handleCloseChat}>
+        <SafeAreaProvider>
         <SafeAreaView style={styles.chatModalOverlay}>
-          <KeyboardAvoidingView
-            behavior={Platform.OS === "ios" ? "padding" : "height"}
-            style={[styles.chatModalContainer, { backgroundColor: theme.background }]}
-          >
             {/* Chat Modal Header */}
             <View style={[styles.chatModalHeader, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+              <BackButton color={theme.textPrimary} onPress={handleCloseChat} />
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}>
                 <View style={styles.agentAvatar}>
                   <Ionicons name="headset" size={18} color="#FFFFFF" />
                 </View>
-                <View>
+                <View style={{ flex: 1 }}>
                   <Text style={[styles.agentName, { color: theme.textPrimary }]}>Smart Coach</Text>
                   <Text style={styles.agentOnlineStatus}>AI assistant · Messages saved to coach history</Text>
                 </View>
               </View>
-              <TouchableOpacity
-                onPress={() => setShowChatModal(false)}
-                style={styles.chatCloseBtn}
-                activeOpacity={0.7}
-              >
-                <Ionicons name="close" size={24} color={theme.textPrimary} />
-              </TouchableOpacity>
             </View>
+
+          <KeyboardAvoidingView
+            behavior={Platform.OS === "ios" ? "padding" : "height"}
+            style={styles.chatModalContainer}
+          >
 
             <TouchableOpacity onPress={handleEmailSupport} accessibilityRole="button" style={[styles.faqAskMoreBtn, { marginHorizontal: 16 }]}>
               <Ionicons name="mail-outline" size={14} color={theme.accent} />
@@ -335,6 +272,10 @@ export default function CustomerServiceScreen() {
               style={styles.chatMessagesArea}
               contentContainerStyle={{ padding: 16, paddingBottom: 24, gap: 12 }}
               showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+              onContentSizeChange={() => chatScrollRef.current?.scrollToEnd({ animated: true })}
+              onLayout={() => chatScrollRef.current?.scrollToEnd({ animated: true })}
             >
               {messages.map((m) => {
                 const isUser = m.sender === "user";
@@ -386,6 +327,7 @@ export default function CustomerServiceScreen() {
             {!!replyError && <Text accessibilityLiveRegion="polite" style={{ color: theme.danger, padding: 16 }}>{replyError} Your question is ready to resend below.</Text>}
             <View style={[styles.chatInputBar, { backgroundColor: theme.surface, borderColor: theme.border }]}>
               <TextInput
+                accessibilityLabel="Message Smart Coach"
                 style={[
                   styles.chatTextInput,
                   {
@@ -402,6 +344,8 @@ export default function CustomerServiceScreen() {
                 maxLength={1000}
               />
               <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Send message"
                 style={[styles.sendBtn, { backgroundColor: theme.accent }]}
                 onPress={() => handleSendMessage()}
                 disabled={isTyping}
@@ -412,6 +356,7 @@ export default function CustomerServiceScreen() {
             </View>
           </KeyboardAvoidingView>
         </SafeAreaView>
+        </SafeAreaProvider>
       </Modal>
     </SafeAreaView>
   );
@@ -428,7 +373,8 @@ const getStyles = (theme: any) =>
       paddingHorizontal: 16,
     },
     header: {
-      height: 60,
+      minHeight: 60,
+      paddingVertical: 8,
       flexDirection: "row",
       alignItems: "center",
       justifyContent: "space-between",
@@ -437,90 +383,18 @@ const getStyles = (theme: any) =>
       borderBottomWidth: 1,
       borderColor: theme.border,
     },
-    backButton: {
-      width: 40,
-      height: 40,
-      justifyContent: "center",
-      alignItems: "flex-start",
-    },
-    headerTitle: {
+    headerTitle: { flexShrink: 1, textAlign: "center",
       fontSize: 17,
       fontWeight: "700",
     },
-    introCard: {
-      backgroundColor: theme.accent,
-      borderRadius: 18,
-      padding: 18,
-      marginTop: 16,
-      marginBottom: 20,
-    },
-    introIconCircle: {
-      width: 38,
-      height: 38,
-      borderRadius: 12,
-      backgroundColor: "rgba(255,255,255,0.2)",
-      alignItems: "center",
-      justifyContent: "center",
-    },
-    introTitle: {
-      fontSize: 18,
-      fontWeight: "800",
-      color: "#FFFFFF",
-    },
-    introStatusText: {
-      fontSize: 11,
-      fontWeight: "700",
-      color: "#86EFAC",
-      marginTop: 2,
-    },
-    introSubtitle: {
-      fontSize: 12,
-      color: "rgba(255,255,255,0.85)",
-      lineHeight: 18,
-    },
+    contactOptions: { marginTop: 16, marginBottom: 8, borderRadius: 16, backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.border },
+    contactOption: { flexDirection: "row", alignItems: "center", gap: 14, padding: 16, minHeight: 72 },
     sectionHeading: {
       fontSize: 15,
       fontWeight: "700",
       color: theme.textPrimary,
       marginBottom: 10,
       paddingLeft: 2,
-    },
-    quickAssistRow: {
-      flexDirection: "row",
-      gap: 8,
-      marginBottom: 10,
-    },
-    quickAssistChip: {
-      flex: 1,
-      minWidth: 0,
-      minHeight: 112,
-      flexDirection: "column",
-      alignItems: "center",
-      justifyContent: "center",
-      gap: 10,
-      paddingVertical: 16,
-      paddingHorizontal: 8,
-      borderRadius: 18,
-      borderWidth: 1,
-      shadowColor: theme.accent,
-      shadowOffset: { width: 0, height: 3 },
-      shadowOpacity: 0.05,
-      shadowRadius: 8,
-      elevation: 2,
-    },
-    quickAssistIcon: {
-      width: 40,
-      height: 40,
-      borderRadius: 14,
-      backgroundColor: theme.accentSoft,
-      alignItems: "center",
-      justifyContent: "center",
-    },
-    quickAssistChipText: {
-      fontSize: 12,
-      lineHeight: 17,
-      fontWeight: "600",
-      textAlign: "center",
     },
     faqCard: {
       backgroundColor: theme.surface,
@@ -576,51 +450,18 @@ const getStyles = (theme: any) =>
       fontSize: 11.5,
       fontWeight: "700",
     },
-    contactCard: {
-      flexDirection: "row",
-      alignItems: "center",
-      backgroundColor: theme.surface,
-      borderRadius: 16,
-      borderWidth: 1,
-      borderColor: theme.border,
-      padding: 16,
-      marginTop: 18,
-    },
-    contactTextContainer: {
-      flex: 1,
-      paddingHorizontal: 12,
-    },
-    contactTitle: {
-      fontSize: 13.5,
-      fontWeight: "700",
-      color: theme.textPrimary,
-    },
-    contactSubtitle: {
-      fontSize: 11,
-      color: theme.textSecondary,
-      marginTop: 2,
-      lineHeight: 16,
-    },
-    chatButton: {
-      backgroundColor: theme.accent,
-      paddingHorizontal: 16,
-      paddingVertical: 10,
-      borderRadius: 10,
-    },
-    chatButtonText: {
-      fontSize: 12,
-      fontWeight: "800",
-      color: "#FFFFFF",
-    },
     chatModalOverlay: {
       flex: 1,
-      backgroundColor: "#000000",
+      backgroundColor: theme.background,
     },
     chatModalContainer: {
       flex: 1,
     },
     chatModalHeader: {
-      height: 64,
+      minHeight: 64,
+      flexShrink: 0,
+      paddingVertical: 10,
+      gap: 8,
       flexDirection: "row",
       alignItems: "center",
       justifyContent: "space-between",
@@ -628,6 +469,7 @@ const getStyles = (theme: any) =>
       borderBottomWidth: 1,
     },
     agentAvatar: {
+      flexShrink: 0,
       width: 36,
       height: 36,
       borderRadius: 12,
@@ -644,9 +486,6 @@ const getStyles = (theme: any) =>
       fontWeight: "600",
       color: "#22C55E",
       marginTop: 1,
-    },
-    chatCloseBtn: {
-      padding: 6,
     },
     chatMessagesArea: {
       flex: 1,

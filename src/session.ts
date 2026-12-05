@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { writeStoredSessionTokens, clearStoredSessionTokens } from "./security/tokenStorage";
 import { API_URL } from "./api";
 
 export type SessionTokens = { token: string; refreshToken: string };
@@ -7,6 +8,7 @@ export class SessionExpiredError extends Error {
 }
 let generation = 0;
 let expired = false;
+let refreshRetryAt = 0;
 const listeners = new Set<() => void>();
 const pending = new Map<string, { controller: AbortController; promise: Promise<SessionTokens> }>();
 const rotated = new Map<string, SessionTokens>();
@@ -27,11 +29,19 @@ export async function saveSessionTokens(tokens: SessionTokens) {
   await writeStorage(async () => {
     if (started !== generation || expired) throw new SessionExpiredError();
     const current = latestSessionTokens(resolved);
-    await AsyncStorage.multiSet([["ts_access_token", current.token], ["ts_refresh_token", current.refreshToken]]);
+    await writeStoredSessionTokens(current);
   });
   if (started !== generation || expired) throw new SessionExpiredError();
   latest = latestSessionTokens(resolved);
   return latest;
+}
+export async function saveAccessOnlySession(token: string) {
+  const started = generation;
+  await writeStorage(async () => {
+    if (started !== generation || expired) throw new SessionExpiredError();
+    await writeStoredSessionTokens({ token, refreshToken: null });
+  });
+  if (started !== generation || expired) throw new SessionExpiredError();
 }
 // Login/password verification also rotates the single-use refresh token.
 export async function replaceSessionTokens(tokens: SessionTokens) {
@@ -44,10 +54,16 @@ export async function replaceSessionTokens(tokens: SessionTokens) {
 export const sessionHasExpired = () => expired;
 export function subscribeSessionExpired(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
 export async function beginSession() {
+  // A temporary locked/unavailable vault during logout must be retryable.
+  clearing = clearing.catch(() => writeStorage(async () => {
+    await clearStoredSessionTokens();
+    await AsyncStorage.removeItem("ts_user");
+  }));
   await clearing;
   generation++;
   pending.forEach(job => job.controller.abort()); pending.clear(); rotated.clear();
   expired = false;
+  refreshRetryAt = 0;
   latest = null;
 }
 export function expireSession(): Promise<void> {
@@ -57,7 +73,7 @@ export function expireSession(): Promise<void> {
   latest = null;
   // Publish synchronously so protected routes and background callers stop now.
   listeners.forEach(listener => listener());
-  clearing = writeStorage(() => AsyncStorage.multiRemove(["ts_access_token", "ts_refresh_token", "ts_user"]));
+  clearing = writeStorage(async () => { await clearStoredSessionTokens(); await AsyncStorage.removeItem("ts_user"); });
   return clearing;
 }
 function cancelled() { return new Error("The session request was cancelled."); }
@@ -89,6 +105,7 @@ export async function refreshSession(refreshToken: string, signal: AbortSignal, 
     if (pending.has(current.refreshToken)) return refreshSession(current.refreshToken, signal, send);
     return current;
   }
+  if (Date.now() < refreshRetryAt) throw new Error("Too many session requests. Please wait before retrying.");
   let job = pending.get(refreshToken);
   if (!job) {
     const controller = new AbortController();
@@ -98,7 +115,14 @@ export async function refreshSession(refreshToken: string, signal: AbortSignal, 
         const response = await send(API_URL + "/api/auth/refresh", { method: "POST", signal: controller.signal,
           redirect: "error", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refreshToken }) });
         if (started !== generation) throw cancelled();
-        if (response.status === 401) { await expireSession(); throw new SessionExpiredError(); }
+        if ([400, 401, 403].includes(response.status)) { await expireSession(); throw new SessionExpiredError(); }
+        if (response.status === 429) {
+          const header = response.headers.get("Retry-After") || "";
+          const seconds = Number(header);
+          const delay = header && Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - Date.now();
+          refreshRetryAt = Date.now() + Math.max(30000, Number.isFinite(delay) ? delay : 30000);
+          throw new Error("Too many session requests. Please wait before retrying.");
+        }
         if (response.status !== 200) throw new Error("Couldn't renew your session right now. Please try again.");
         const data = await response.json().catch(() => null);
         const token = data?.accessToken || data?.token;

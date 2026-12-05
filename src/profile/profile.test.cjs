@@ -5,6 +5,7 @@ const Module = require("node:module");
 require.extensions[".ts"] = (module, filename) => module._compile(ts.transpileModule(fs.readFileSync(filename, "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
 }).outputText, filename);
+const { secureValues } = require("../testStorage.cjs");
 const values = new Map();
 const storage = {
   getItem: async key => values.get(key) ?? null,
@@ -22,6 +23,22 @@ class TestFile {
 Module._load = function(name, ...args) {
   if (name === "@react-native-async-storage/async-storage") return storage;
   if (name === "expo-file-system") return { File: TestFile };
+  if (name === "expo-image-manipulator") return {
+    SaveFormat: { JPEG: "jpeg" },
+    ImageManipulator: {
+      manipulate: () => {
+        const context = {
+          resize: () => context,
+          renderAsync: async () => ({
+            saveAsync: async () => ({ uri: "file:///processed.jpg" }),
+            release: () => {},
+          }),
+          release: () => {},
+        };
+        return context;
+      },
+    },
+  };
   if (name === "expo/fetch") return { fetch: (...args) => global.fetch(...args) };
   return originalLoad.call(this, name, ...args);
 };
@@ -35,7 +52,7 @@ const { addressRequest, emptyAddress, formatAddress } = require("./address.ts");
 const { createProfileRequest } = require("./api.ts");
 const repo = require("./repository.ts");
 const response = (data, status = 200) => ({ status, ok: status >= 200 && status < 300, json: async () => data });
-function signIn(userId) { repo.clearProfileSession(); values.set("ts_user", JSON.stringify({ userId, fullName: `Person ${userId}`, email: `${userId}@example.com` })); values.set("ts_access_token", `token-${userId}`); }
+function signIn(userId) { secureValues.clear(); values.delete("ts_session_storage_state_v1"); repo.clearProfileSession(); values.set("ts_user", JSON.stringify({ userId, fullName: `Person ${userId}`, email: `${userId}@example.com` })); values.set("ts_access_token", `token-${userId}`); }
 async function main() {
   const legacy = new FormData(); legacy.append("file", { uri: "file:///picked.jpg", name: "picked.jpg", type: "image/jpeg" });
   await assert.rejects(convertFormDataAsync(legacy), /Unsupported FormDataPart/);
@@ -66,7 +83,7 @@ async function main() {
   const calls = [];
   global.fetch = async (url, init) => {
     calls.push({ url, init });
-    assert.equal(new Headers(init.headers).get("Authorization"), `Bearer ${values.get("ts_access_token")}`);
+    assert.equal(new Headers(init.headers).get("Authorization"), `Bearer ${JSON.parse(secureValues.get("ts_session_secure_v1")).tokens.token}`);
     if (init.method === "PATCH") account = { ...account, ...JSON.parse(init.body) };
     if (url.endsWith("/avatar")) {
       assert.ok(init.body instanceof FormData); assert.equal(new Headers(init.headers).get("Content-Type"), null);
@@ -115,6 +132,12 @@ async function main() {
   await repo.updateAccountProfile({ address });
   await repo.updateAccountProfile({}, { uri: "file:///picked.jpg", name: "picked.jpg", type: "image/jpeg" });
   assert.equal(repo.getProfileSnapshot().profile.avatarUrl, "https://example.com/uploaded.jpg");
+  const beforeCurrencyCall = calls.length;
+  await assert.rejects(repo.updateAccountProfile({ defaultCurrency: "N" }), /three-letter currency/);
+  assert.equal(calls.length, beforeCurrencyCall);
+  await repo.updateAccountProfile({ defaultCurrency: "ngn" });
+  assert.deepEqual(JSON.parse(calls.filter(call => call.init.method === "PATCH").at(-1).init.body), { defaultCurrency: "NGN" });
+  await assert.rejects(repo.updateAccountProfile({ avatarUrl: "http://example.com/photo.jpg" }), /Profile photo URL is invalid/);
   const uploadCalls = calls.length;
   failPhotoRead = true;
   await assert.rejects(repo.updateAccountProfile({}, { uri: "file:///picked.jpg", name: "picked.jpg", type: "image/jpeg" }), /read or prepare/);
@@ -132,6 +155,11 @@ async function main() {
   await assert.rejects(repo.updateAccountProfile({}, { uri: "file:///picked.jpg", name: "picked.jpg", type: "image/jpeg" }), /upload was accepted.*profile couldn't be loaded/);
   assert.equal(repo.getProfileSnapshot().profile.avatarUrl, "https://example.com/uploaded.jpg");
   global.fetch = workingFetch;
+  await repo.updateAccountProfile({ avatarUrl: "" });
+  assert.equal(repo.getProfileSnapshot().profile.avatarUrl, null);
+  assert.equal(JSON.parse(calls.filter(call => call.init.method === "PATCH").at(-1).init.body).avatarUrl, "");
+  account.avatarUrl = "https://example.com/uploaded.jpg";
+  await repo.loadAccountProfile(true);
   const beforeLocalWrite = calls.length;
   await assert.rejects(repo.updateAccountProfile({ gender: "Other", dob: "2010/01/01" }), /not supported/);
   await assert.rejects(repo.updateAccountProfile({ fullName: "Mixed write", gender: "Other" }), /not supported/);

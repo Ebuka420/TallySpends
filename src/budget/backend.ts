@@ -1,4 +1,5 @@
-﻿import type { ApiRequest } from '../network';
+import { safePhoto } from './people';
+import type { ApiRequest } from '../network';
 import { localDate, type Wallet, type BudgetCommand, type AjoCircle } from './ledger';
 import type { PlanCommand } from './planning';
 import { manualCategories } from '../transactions/manual';
@@ -14,11 +15,13 @@ const kobo = (value: unknown) => { if (typeof value !== 'number' || !Number.isFi
 const naira = (value: number, zero = false) => { if (!Number.isSafeInteger(value) || value < (zero ? 0 : 1)) throw new Error('Enter a valid amount.'); return value / 100; };
 const name = (value: string) => { if (!value.trim() || value.trim().length > 50) throw new Error('Use a name of 1–50 characters.'); return value.trim(); };
 const json = (method: string, body?: unknown) => ({ method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+export class PlanningRejectedError extends Error {}
 export async function planningRequest(request: ApiRequest, path: string, init?: RequestInit, allowMissing = false): Promise<any> {
   const response = await request(path, init);
   if (allowMissing && response.status === 404) return null;
   if (response.status < 200 || response.status >= 300) {
     const message = response.data && typeof response.data === 'object' && 'message' in response.data && typeof response.data.message === 'string' ? response.data.message : `Couldn't load or save this plan (${response.status}).`;
+    if (response.status >= 400 && response.status < 500 && ![408, 429].includes(response.status)) throw new PlanningRejectedError(message);
     throw new Error(message);
   }
   return response.data;
@@ -27,11 +30,11 @@ export function decodePlanning(owner: string, tag: string, budgetValue: unknown,
   const period = localDate(now).slice(0, 7);
   const budget = budgetValue === null ? null : object(budgetValue);
   if (budget && (!/^\d{4}-\d{2}$/.test(str(budget.period)) || budget.period !== period)) throw new Error('The service returned a budget for a different month. Refresh to try again.');
-  const balance = object(balanceValue);
-  if (balance.currency !== 'NGN' || !Number.isSafeInteger(balance.balanceKobo) || kobo(balance.balance) !== balance.balanceKobo) throw new Error('The wallet returned an invalid naira balance.');
+  const balance = balanceValue === null ? null : object(balanceValue);
+  if (balance && (balance.currency !== 'NGN' || !Number.isSafeInteger(balance.balanceKobo) || (balance.balance !== undefined && kobo(balance.balance) !== balance.balanceKobo))) throw new Error('The wallet returned an invalid naira balance.');
   const budgetId = budget ? id(budget.budgetId) : null;
   const startDate = period + '-01', endDate = localDate(new Date(now.getFullYear(), now.getMonth() + 1, 0));
-  const wallet: Wallet = { version: 1, userId: owner, openingBalance: balance.balanceKobo, transactions: [], activity: [], operations: [], deductions: {}, review: {},
+  const wallet: Wallet = { version: 1, userId: owner, openingBalance: balance?.balanceKobo ?? null, transactions: [], activity: [], operations: [], deductions: {}, review: {},
     backend: { budgetId, period, totalAmount: budget ? kobo(budget.totalAmount) : 0, totalSpent: budget ? kobo(budget.totalSpent) : 0, remaining: budget ? kobo(budget.remaining) : 0 },
     budgets: budget ? list(budget.categories).map(raw => {
       const row = object(raw), categoryId = id(row.categoryId), allocatedAmount = kobo(row.limitAmount), spentAmount = kobo(row.spentAmount);
@@ -46,22 +49,38 @@ export function decodePlanning(owner: string, tag: string, budgetValue: unknown,
       const members = list(status.members).map(rawMember => {
         const member = object(rawMember);
         if (!['Awaiting group to fill', 'Pending', 'Paid', 'Missed'].includes(member.contributionStatus) || member.paidAt !== null && (typeof member.paidAt !== 'string' || !Number.isFinite(Date.parse(member.paidAt)))) throw new Error('The Ajo service returned an invalid contribution.');
-        return { userId: id(member.userId), fullName: str(member.fullName), tallyTag: str(member.tallyTag), payoutPosition: id(member.payoutPosition), contributionStatus: member.contributionStatus, paidAt: member.paidAt, missedCount: Number(member.missedCount) };
+        return { userId: id(member.userId), fullName: str(member.fullName), tallyTag: str(member.tallyTag), avatarUri: safePhoto(member.avatarUrl ?? member.avatarUri ?? member.profileImage ?? member.profilePicture), payoutPosition: id(member.payoutPosition), contributionStatus: member.contributionStatus, paidAt: member.paidAt, missedCount: Number(member.missedCount) };
       }).sort((a, b) => a.payoutPosition - b.payoutPosition);
       return { id: String(group.id), trackingMode: 'external', name: str(status.name), ownerTag: tag, contribution: kobo(status.contributionAmount), frequency: status.frequency === 'Weekly' ? 'weekly' : 'monthly', nextDate: '', round: 0, status: 'active',
-        participants: members.map(m => ({ tag: m.tallyTag, displayName: m.fullName, userId: String(m.userId), status: 'accepted' })), contributions: [], payouts: [], activity: [], createdAt: str(group.createdAt), updatedAt: '',
+        participants: members.map(m => ({ tag: m.tallyTag, displayName: m.fullName, avatarUri: m.avatarUri, userId: String(m.userId), status: 'accepted' })), contributions: [], payouts: [], activity: [], createdAt: str(group.createdAt), updatedAt: '',
         serverStatus: { currentPeriod: str(status.currentPeriod), isGroupFullyFormed: status.isGroupFullyFormed, currentPayoutRecipientUserId: Number(status.currentPayoutRecipientUserId), maxMembers: id(group.maxMembers), memberCount: members.length, members }
       };
     }) };
   return wallet;
 }
 export async function fetchPlanning(request: ApiRequest, owner: string, tag: string) {
-  const [budget, goals, groups, balance] = await Promise.all([
-    planningRequest(request, '/api/budgets/current/status', undefined, true), planningRequest(request, '/api/savings-goals'),
-    planningRequest(request, '/api/ajo/groups/my'), planningRequest(request, '/api/wallet/balance')
+  // Each feature decodes independently. Unavailable data is an explicit error,
+  // never a successful empty result or a fabricated wallet balance.
+  const decode = (budget: unknown = null, goals: unknown = [], groups: { group: any; status: any }[] = [], balance: unknown = null) => decodePlanning(owner, tag, budget, goals, groups, balance);
+  const results = await Promise.allSettled([
+    planningRequest(request, '/api/budgets/current/status', undefined, true).then(value => decode(value)),
+    planningRequest(request, '/api/savings-goals').then(value => decode(null, value)),
+    planningRequest(request, '/api/ajo/groups/my').then(async value => {
+      const groups = await Promise.all(list(value).map(async raw => { const group = object(raw); return { group, status: await planningRequest(request, `/api/ajo/groups/${id(group.id)}/status`) }; }));
+      return decode(null, [], groups);
+    }),
+    planningRequest(request, '/api/wallet/balance').then(value => decode(null, [], [], value)),
   ]);
-  const statuses = await Promise.all(list(groups).map(async raw => { const group = object(raw); return { group, status: await planningRequest(request, `/api/ajo/groups/${id(group.id)}/status`) }; }));
-  return decodePlanning(owner, tag, budget, goals, statuses, balance);
+  const wallet = decode(); wallet.backend = undefined; wallet.planningErrors = {};
+  const keys = ['budget', 'savings', 'ajo', 'balance'] as const;
+  results.forEach((result, index) => {
+    if (result.status === 'rejected') { wallet.planningErrors![keys[index]] = result.reason instanceof Error ? result.reason.message : 'This service is unavailable. Retry to refresh.'; return; }
+    if (index === 0) { wallet.backend = result.value.backend; wallet.budgets = result.value.budgets; }
+    if (index === 1) wallet.savings = result.value.savings;
+    if (index === 2) wallet.circles = result.value.circles;
+    if (index === 3) wallet.openingBalance = result.value.openingBalance;
+  });
+  return wallet;
 }
 export async function saveBudget(request: ApiRequest, wallet: Wallet, command: BudgetCommand) {
   let budgetId = wallet.backend?.budgetId;
@@ -73,11 +92,18 @@ export async function saveBudget(request: ApiRequest, wallet: Wallet, command: B
       if (!categoryId) throw new Error('Choose one of the supported budget categories.');
       return { categoryId, limitAmount: naira(a.amount) };
     });
+    let wrote = false;
+    try {
     if (!budgetId) {
       const result = await planningRequest(request, '/api/budgets', json('POST', { period: wallet.backend.period, totalAmount: naira(command.totalAmount ?? command.allocations.reduce((sum, a) => sum + a.amount, 0)) }));
+      wrote = true;
       budgetId = id(result);
     }
-    for (const entry of entries) await planningRequest(request, `/api/budgets/${budgetId}/categories/${entry.categoryId}`, json('PUT', entry));
+    for (const entry of entries) { await planningRequest(request, `/api/budgets/${budgetId}/categories/${entry.categoryId}`, json('PUT', entry)); wrote = true; }
+    } catch (error) {
+      if (wrote) throw new Error("Part of this budget was saved. Refresh budgets before changing the remaining category limits.");
+      throw error;
+    }
     return;
   }
   if (command.type === 'add' || command.type === 'release') {

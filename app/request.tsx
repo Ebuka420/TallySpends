@@ -1,9 +1,9 @@
+import BackButton from "../components/BackButton";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { AmountInput } from "../components/BudgetUI";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
 import React, { useMemo, useRef, useState } from "react";
 import {
-  SafeAreaView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -27,7 +27,6 @@ import { encodeQrMatrix } from "../src/qr/encoder";
 
 
 export default function RequestScreen() {
-  const router = useRouter();
   const {
     profileTallyTag,
     customCategories,
@@ -119,13 +118,7 @@ export default function RequestScreen() {
     <SafeAreaView style={[styles.safeArea, { backgroundColor: theme.background }]}>
       {/* Header */}
       <View style={[styles.header, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={() => router.back()}
-          activeOpacity={0.7}
-        >
-          <Ionicons name="chevron-back" size={24} color={theme.textPrimary} />
-        </TouchableOpacity>
+        <BackButton color={theme.textPrimary} />
         <Text style={[styles.headerTitle, { color: theme.textPrimary }]}>Tally Request</Text>
         <View style={{ width: 32 }} />
       </View>
@@ -449,7 +442,7 @@ const getStyles = (theme: import("../src/theme").ThemePalette) => StyleSheet.cre
   backButton: {
     padding: 4,
   },
-  headerTitle: {
+  headerTitle: { flexShrink: 1, textAlign: "center",
     fontSize: 16,
     fontWeight: "700",
     color: theme.accent,

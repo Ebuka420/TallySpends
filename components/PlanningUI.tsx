@@ -1,5 +1,11 @@
+import PlanningTabs from './PlanningTabs';
+import { selectionFeedback } from '../src/feedback/selection';
+import { MotionSwap } from '../src/motion/Motion';
+import { frequencyNames, nextScheduleDate, type PlanFrequency } from '../src/budget/schedule';
+import ScrollingDatePicker from "./ScrollingDatePicker";
 import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import React, { useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
@@ -13,7 +19,6 @@ import {
 import { BudgetButton, BudgetCopy, ui } from "./BudgetUI";
 import {
   localDate,
-  today,
   money,
   type PlanActivity,
 } from "../src/budget/ledger";
@@ -62,204 +67,37 @@ export function AddAction({
   );
 }
 
-export type BudgetFrequency = "once" | "monthly" | "weekly" | "biweekly";
-const periodNames: Record<BudgetFrequency, string> = {
-  once: "One-time",
-  monthly: "Monthly",
-  weekly: "Weekly",
-  biweekly: "Bi-weekly",
-};
-export function BudgetSchedule({
-  theme,
-  frequency,
-  start,
-  onChange,
-}: {
-  theme: ThemePalette;
-  frequency: BudgetFrequency;
-  start: string;
-  onChange: (frequency: BudgetFrequency, start: string) => void;
+export type BudgetFrequency = PlanFrequency;
+export function BudgetSchedule({ theme, frequency, start, onChange, frequencies = ['once', 'monthly', 'weekly', 'biweekly'], note = 'Planning rhythm only. No automatic payments.' }: {
+  theme: ThemePalette; frequency: PlanFrequency; start: string; onChange: (frequency: PlanFrequency, start: string) => void;
+  frequencies?: PlanFrequency[]; note?: string;
 }) {
-  const [sheet, setSheet] = useState<"frequency" | "day" | null>(null);
-  const date = new Date(`${start}T12:00:00`);
-  const chooseDay = (value: number) => {
-    const next = new Date(`${today()}T12:00:00`);
-    if (frequency === "monthly") {
-      for (let offset = 0; offset < 13; offset++) {
-        const candidate = new Date(
-          next.getFullYear(),
-          next.getMonth() + offset,
-          value,
-          12,
-        );
-        if (candidate.getDate() === value && localDate(candidate) >= today()) {
-          onChange(frequency, localDate(candidate));
-          break;
-        }
-      }
-    } else {
-      next.setDate(next.getDate() + ((value - next.getDay() + 7) % 7));
-      onChange(frequency, localDate(next));
-    }
-    setSheet(null);
-  };
-  return (
-    <View style={{ gap: 10, width: "100%" }}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Choose budget frequency"
-        onPress={() => setSheet("frequency")}
-        style={[ui.balancePill, { backgroundColor: theme.surfaceSoft }]}
-      >
-        <Ionicons name="repeat-outline" size={17} color={theme.accent} />
-        <Text style={{ color: theme.textPrimary, fontWeight: "600" }}>
-          {periodNames[frequency]}
-        </Text>
-        <Ionicons name="chevron-down" color={theme.textSecondary} size={16} />
-      </Pressable>
-      {frequency === "once" ? (
-        <BudgetDate
-          theme={theme}
-          label="Starts"
-          value={start}
-          onChange={(value) => onChange(frequency, value)}
-        />
-      ) : (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Choose budget start day"
-          onPress={() => setSheet("day")}
-          style={[ui.balancePill, { backgroundColor: theme.surfaceSoft }]}
-        >
-          <Ionicons name="calendar-outline" size={17} color={theme.accent} />
-          <Text style={{ color: theme.textPrimary }}>
-            {frequency === "monthly"
-              ? `Day ${date.getDate()}`
-              : date.toLocaleDateString("en-NG", { weekday: "long" })}{" "}
-            · {start}
-          </Text>
-          <Ionicons name="chevron-down" color={theme.textSecondary} size={16} />
-        </Pressable>
-      )}
-      <PlanningSheet
-        visible={sheet === "frequency"}
-        title="Frequency:"
-        theme={theme}
-        onClose={() => setSheet(null)}
-      >
-        {(Object.keys(periodNames) as BudgetFrequency[]).map((key) => (
-          <Pressable
-            key={key}
-            accessibilityRole="radio"
-            accessibilityState={{ checked: key === frequency }}
-            onPress={() => {
-              onChange(key, start);
-              setSheet(null);
-            }}
-            style={[ui.row, { paddingVertical: 14 }]}
-          >
-            <Text style={{ flex: 1, color: theme.textPrimary, fontSize: 17 }}>
-              {periodNames[key]}
-            </Text>
-            <Ionicons
-              name={key === frequency ? "radio-button-on" : "radio-button-off"}
-              size={23}
-              color={key === frequency ? theme.accent : theme.border}
-            />
-          </Pressable>
-        ))}
-        <BudgetCopy theme={theme}>
-          Choose the length of this funded period. This does not schedule
-          automatic top-ups.
-        </BudgetCopy>
-      </PlanningSheet>
-      <PlanningSheet
-        visible={sheet === "day"}
-        title={
-          frequency === "monthly" ? "Select day of month" : "On which day?"
-        }
-        theme={theme}
-        onClose={() => setSheet(null)}
-      >
-        {frequency === "monthly" ? (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-            {Array.from({ length: 31 }, (_, index) => index + 1).map((day) => (
-              <Pressable
-                key={day}
-                accessibilityRole="button"
-                accessibilityLabel={`Day ${day}`}
-                onPress={() => chooseDay(day)}
-                style={{
-                  width: "22%",
-                  minHeight: 48,
-                  borderRadius: 30,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  backgroundColor:
-                    date.getDate() === day ? theme.accent : theme.surfaceSoft,
-                }}
-              >
-                <Text
-                  style={{
-                    color:
-                      date.getDate() === day
-                        ? theme.background
-                        : theme.textPrimary,
-                    fontWeight: "700",
-                  }}
-                >
-                  {day}
-                  {day > 10 && day < 14
-                    ? "th"
-                    : day % 10 === 1
-                      ? "st"
-                      : day % 10 === 2
-                        ? "nd"
-                        : day % 10 === 3
-                          ? "rd"
-                          : "th"}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-        ) : (
-          [1, 2, 3, 4, 5, 6, 0].map((day) => (
-            <Pressable
-              key={day}
-              accessibilityRole="radio"
-              accessibilityState={{ checked: date.getDay() === day }}
-              onPress={() => chooseDay(day)}
-              style={[ui.row, { paddingVertical: 14 }]}
-            >
-              <Text style={{ flex: 1, color: theme.textPrimary, fontSize: 17 }}>
-                {
-                  [
-                    "Sunday",
-                    "Monday",
-                    "Tuesday",
-                    "Wednesday",
-                    "Thursday",
-                    "Friday",
-                    "Saturday",
-                  ][day]
-                }
-              </Text>
-              <Ionicons
-                name={
-                  date.getDay() === day ? "radio-button-on" : "radio-button-off"
-                }
-                size={23}
-                color={theme.accent}
-              />
-            </Pressable>
-          ))
-        )}
-        <BudgetCopy theme={theme}>
-          Uses the next matching date, starting today.
-        </BudgetCopy>
-      </PlanningSheet>
-    </View>
-  );
+  const [sheet, setSheet] = useState<'frequency' | 'day' | null>(null);
+  const [draftFrequency, setDraftFrequency] = useState(frequency);
+  const date = new Date(start + 'T12:00:00');
+  const choose = (day: number) => { selectionFeedback(); onChange(draftFrequency, nextScheduleDate(draftFrequency, day)); setSheet(null); };
+  return <View style={{ gap: 10, width: '100%' }}>
+    <Pressable accessibilityRole="button" accessibilityLabel="Choose frequency" onPress={() => { setDraftFrequency(frequency); setSheet('frequency'); }} style={[ui.balancePill, { backgroundColor: theme.surfaceSoft, marginTop: 10 }]}>
+      <Ionicons name="repeat-outline" size={17} color={theme.accent} /><MotionSwap identity={frequency}><Text style={{ color: theme.textPrimary, fontWeight: '600' }}>{frequencyNames[frequency]}</Text></MotionSwap><Ionicons name="chevron-down" size={15} color={theme.textSecondary} />
+    </Pressable>
+    {frequency === 'once' ? <BudgetDate theme={theme} label="Planned date" value={start} onChange={value => onChange(frequency, value)} /> :
+      <Pressable accessibilityRole="button" accessibilityLabel="Choose planned day" onPress={() => { setDraftFrequency(frequency); setSheet('day'); }} style={[ui.balancePill, { backgroundColor: theme.surfaceSoft, marginTop: 0 }]}>
+        <Ionicons name="time-outline" size={17} color={theme.accent} /><Text style={{ color: theme.textPrimary }}>{frequency === 'monthly' ? 'Day ' + date.getDate() : date.toLocaleDateString('en-NG', { weekday: 'long' })}</Text><Ionicons name="chevron-down" size={15} color={theme.textSecondary} />
+      </Pressable>}
+    <PlanningSheet visible={sheet !== null} theme={theme} title={sheet === 'frequency' ? 'Frequency:' : draftFrequency === 'monthly' ? 'Select day of month' : 'On which day?'} onClose={() => setSheet(null)}>
+      {sheet === 'frequency' ? frequencies.map(value => <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: value === frequency }} onPress={() => { selectionFeedback(); if (value === 'once') { onChange(value, start); setSheet(null); } else { setDraftFrequency(value); setSheet('day'); } }} style={[ui.row, { minHeight: 52, borderBottomWidth: 1, borderColor: theme.border }]}>
+        <Text style={{ flex: 1, color: theme.textPrimary, fontSize: 15 }}>{frequencyNames[value]}</Text><Ionicons name={value === frequency ? 'radio-button-on' : 'radio-button-off'} size={22} color={value === frequency ? theme.accent : theme.textSecondary} />
+      </Pressable>) : draftFrequency === 'monthly' ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 }}>
+        {Array.from({ length: 31 }, (_, index) => index + 1).map(day => <Pressable key={day} accessibilityRole="button" accessibilityLabel={'Day ' + day} accessibilityState={{ selected: day === date.getDate() && frequency === 'monthly' }} onPress={() => choose(day)} style={{ width: '23%', minHeight: 46, borderRadius: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: day === date.getDate() && frequency === 'monthly' ? theme.accent : theme.surfaceSoft }}>
+          <Text style={{ color: day === date.getDate() && frequency === 'monthly' ? theme.onAccent : theme.textPrimary, fontWeight: '600' }}>{day}{day > 10 && day < 14 ? 'th' : day % 10 === 1 ? 'st' : day % 10 === 2 ? 'nd' : day % 10 === 3 ? 'rd' : 'th'}</Text>
+        </Pressable>)}
+      </View> : [1, 2, 3, 4, 5, 6, 0].map(day => <Pressable key={day} accessibilityRole="radio" accessibilityState={{ checked: date.getDay() === day && frequency === draftFrequency }} onPress={() => choose(day)} style={[ui.row, { minHeight: 48, borderBottomWidth: 1, borderColor: theme.border }]}>
+        <Text style={{ flex: 1, color: theme.textPrimary, fontSize: 15 }}>{['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][day]}</Text><Ionicons name={date.getDay() === day && frequency === draftFrequency ? 'radio-button-on' : 'radio-button-off'} color={theme.accent} size={22} />
+      </Pressable>)}
+      {sheet === 'day' && <BudgetButton secondary theme={theme} title="Back to frequency" onPress={() => setSheet('frequency')} />}
+      <BudgetCopy theme={theme}>{note}</BudgetCopy>
+    </PlanningSheet>
+  </View>;
 }
 export function PlanningSheet({
   visible,
@@ -274,6 +112,7 @@ export function PlanningSheet({
   onClose: () => void;
   children: React.ReactNode;
 }) {
+  const insets = useSafeAreaInsets();
   return (
     <Modal
       visible={visible}
@@ -283,7 +122,7 @@ export function PlanningSheet({
     >
       <KeyboardAvoidingView
         behavior={Platform.OS === "ios" ? "padding" : undefined}
-        style={ui.overlay}
+        style={[ui.overlay, { paddingTop: insets.top }]}
       >
         <BlurView
           intensity={22}
@@ -299,13 +138,9 @@ export function PlanningSheet({
           accessibilityViewIsModal
           style={[
             ui.sheet,
-            { backgroundColor: theme.surface, paddingBottom: 34 },
+            { backgroundColor: theme.surface, paddingBottom: Math.max(22, insets.bottom + 12) },
           ]}
         >
-          <ScrollView
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{ gap: 14 }}
-          >
             <View style={ui.handle} />
             <View style={ui.row}>
               <Text style={[ui.heading, { flex: 1, color: theme.textPrimary }]}>
@@ -320,6 +155,11 @@ export function PlanningSheet({
                 <Ionicons name="close" size={22} color={theme.textPrimary} />
               </Pressable>
             </View>
+          <ScrollView
+            style={{ flexShrink: 1 }}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ gap: 14, paddingTop: 14 }}
+          >
             {children}
           </ScrollView>
         </View>
@@ -327,7 +167,7 @@ export function PlanningSheet({
     </Modal>
   );
 }
-/** Calendar grid and compact selection sheets match the second input reference. */
+/** All date fields share the scrolling date picker. */
 export function BudgetDate({
   label,
   value,
@@ -340,24 +180,13 @@ export function BudgetDate({
   theme: ThemePalette;
 }) {
   const [open, setOpen] = useState(false);
-  const [month, setMonth] = useState(value.slice(0, 7));
-  const [draft, setDraft] = useState(value);
-  const date = new Date(`${month}-01T12:00:00`);
-  const days = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
-  const shift = (offset: number) =>
-    setMonth(
-      localDate(
-        new Date(date.getFullYear(), date.getMonth() + offset, 1, 12),
-      ).slice(0, 7),
-    );
+  const date = new Date(value + "T12:00:00");
   return (
     <>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${label}: ${value}`}
         onPress={() => {
-          setMonth(value.slice(0, 7));
-          setDraft(value);
           setOpen(true);
         }}
         style={[
@@ -381,89 +210,8 @@ export function BudgetDate({
         </Text>
         <Ionicons name="chevron-down" size={16} color={theme.textSecondary} />
       </Pressable>
-      <PlanningSheet
-        visible={open}
-        title="On which day?"
-        theme={theme}
-        onClose={() => setOpen(false)}
-      >
-        <View style={[ui.row, { justifyContent: "space-between" }]}>
-          <Pressable
-            accessibilityLabel="Previous month"
-            onPress={() => shift(-1)}
-            style={ui.back}
-          >
-            <Ionicons name="chevron-back" color={theme.textPrimary} size={22} />
-          </Pressable>
-          <Text style={{ color: theme.textPrimary, fontWeight: "700" }}>
-            {date.toLocaleDateString("en-NG", {
-              month: "long",
-              year: "numeric",
-            })}
-          </Text>
-          <Pressable
-            accessibilityLabel="Next month"
-            onPress={() => shift(1)}
-            style={ui.back}
-          >
-            <Ionicons
-              name="chevron-forward"
-              color={theme.textPrimary}
-              size={22}
-            />
-          </Pressable>
-        </View>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-          {Array.from({ length: days }, (_, i) => {
-            const day = `${month}-${String(i + 1).padStart(2, "0")}`;
-            return (
-              <Pressable
-                key={day}
-                accessibilityRole="button"
-                accessibilityLabel={day}
-                accessibilityState={{ selected: day === draft }}
-                onPress={() => setDraft(day)}
-                style={{
-                  width: "22%",
-                  minHeight: 48,
-                  borderRadius: 28,
-                  justifyContent: "center",
-                  alignItems: "center",
-                  backgroundColor:
-                    day === draft ? theme.accent : theme.surfaceSoft,
-                }}
-              >
-                <Text
-                  style={{
-                    color: day === draft ? theme.background : theme.textPrimary,
-                    fontWeight: "700",
-                  }}
-                >
-                  {i + 1}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-        <BudgetButton
-          theme={theme}
-          secondary
-          title="Today"
-          onPress={() => {
-            setMonth(today().slice(0, 7));
-            setDraft(today());
-          }}
-        />
-        <BudgetButton
-          theme={theme}
-          title="Continue"
-          pill
-          onPress={() => {
-            onChange(draft);
-            setOpen(false);
-          }}
-        />
-      </PlanningSheet>
+      <ScrollingDatePicker visible={open} value={date} title={label} theme={theme}
+        onChange={selected => onChange(localDate(selected))} onClose={() => setOpen(false)} />
     </>
   );
 }
@@ -500,45 +248,7 @@ export function PlanTabs({
   onChange: (value: string) => void;
   theme: ThemePalette;
 }) {
-  return (
-    <View
-      accessibilityRole="tablist"
-      style={{
-        flexDirection: "row",
-        backgroundColor: theme.surfaceSoft,
-        borderRadius: 15,
-        padding: 4,
-        gap: 4,
-      }}
-    >
-      {values.map((value) => (
-        <Pressable
-          key={value}
-          accessibilityRole="tab"
-          accessibilityState={{ selected: value === selected }}
-          onPress={() => onChange(value)}
-          style={{
-            flex: 1,
-            paddingVertical: 12,
-            alignItems: "center",
-            borderRadius: 11,
-            backgroundColor: value === selected ? theme.surface : "transparent",
-          }}
-        >
-          <Text
-            style={{
-              color: value === selected ? theme.accent : theme.textSecondary,
-              fontWeight: "700",
-              fontSize: 12,
-              textTransform: "capitalize",
-            }}
-          >
-            {value}
-          </Text>
-        </Pressable>
-      ))}
-    </View>
-  );
+  return <PlanningTabs theme={theme} values={values} selected={selected} onChange={onChange} />;
 }
 export function PlanProgress({
   current,

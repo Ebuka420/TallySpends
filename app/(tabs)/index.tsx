@@ -1,31 +1,65 @@
-import { useThemeTokens } from "../../src/ThemeExperience";
-import { HomeCarousel } from "../../components/HomeCarousel";
-import { usePreferences } from "../../src/settings";
-import DashboardBankCarousel from "../../components/DashboardBankCarousel";
-import { useDashboardAccounts } from "../../src/banking/useDashboardAccounts";
-import { useWallet } from "../../src/wallet/hooks";
-import { OVERVIEW_ID, retainedSelection } from "../../src/banking/carousel";
-import { dashboardActivity, dashboardBankAccounts, dashboardInsightCards } from "../../src/banking/dashboard";
-import TransactionReceiptModal from "../../components/TransactionReceiptModal";
-import { getCompletedTransaction, subscribeCompletedTransaction, clearCompletedTransaction } from "../../src/transactionCompletion";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
-  Image,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
+    useCallback,
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+    useSyncExternalStore,
+} from "react";
+import {
+    Image,
+    RefreshControl,
+    ScrollView,
+    StyleSheet,
+    Text,
+    View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import DashboardBankCarousel from "../../components/DashboardBankCarousel";
+import {
+    EmailVerificationBanner,
+    useEmailVerification,
+} from "../../components/EmailVerification";
+import { HomeCarousel } from "../../components/HomeCarousel";
+import TransactionReceiptModal from "../../components/TransactionReceiptModal";
+import {
+    bankSelectionKey,
+    OVERVIEW_ID,
+    retainedSelection,
+    WALLET_SELECTION_KEY,
+} from "../../src/banking/carousel";
+import {
+    dashboardActivity,
+    dashboardBankAccounts,
+    dashboardInsightCards,
+} from "../../src/banking/dashboard";
+import { useDashboardAccounts } from "../../src/banking/useDashboardAccounts";
+import {
+    HomeStageView,
+    MotionPressable,
+    MotionSwap,
+} from "../../src/motion/Motion";
+import { usePreferences } from "../../src/settings";
+import { useThemeTokens } from "../../src/ThemeExperience";
+import {
+    clearCompletedTransaction,
+    getCompletedTransaction,
+    subscribeCompletedTransaction,
+} from "../../src/transactionCompletion";
+import { useWallet } from "../../src/wallet/hooks";
 
-import { useAppStore } from "../../src/store";
-import { getThemePalette } from "../../src/theme";
 import { usePlanningPeople } from "../../components/BudgetPeople";
 import { PlanningCarousels } from "../../components/PlanningCarousels";
 import { TutorialTarget } from "../../components/SmartCoachTutorialLayer";
+import {
+    bankAccountScope,
+    setFinancialAccountScope,
+    WALLET_ACCOUNT,
+} from "../../src/financialAccountContext";
+import { useAppStore } from "../../src/store";
+import { getThemePalette } from "../../src/theme";
 
 const categoryMeta: Record<
   string,
@@ -67,12 +101,15 @@ const categoryMeta: Record<
   },
 };
 
-const formatCurrency = (amount: number, currency = "NGN") => currency === "NGN"
-  ? `₦${amount.toLocaleString(undefined, {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`
-  : new Intl.NumberFormat(undefined, { style: "currency", currency }).format(amount);
+const formatCurrency = (amount: number, currency = "NGN") =>
+  currency === "NGN"
+    ? `₦${amount.toLocaleString(undefined, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })}`
+    : new Intl.NumberFormat(undefined, { style: "currency", currency }).format(
+        amount,
+      );
 
 const getTimeLabel = (value?: string) => {
   if (!value) return "Recently added";
@@ -107,6 +144,7 @@ export default function App() {
   const preferences = settings.values;
 
   const store = useAppStore();
+  const emailVerification = useEmailVerification();
   const people = usePlanningPeople(store);
   const {
     transactions,
@@ -131,31 +169,81 @@ export default function App() {
 
   const firstName = profileFullName?.trim().split(/\s+/)[0] || "";
 
-  useFocusEffect(useCallback(() => { void refreshTransactions(false).catch(() => {}); }, [refreshTransactions]));
+  useFocusEffect(
+    useCallback(() => {
+      void refreshTransactions(false).catch(() => {});
+    }, [refreshTransactions]),
+  );
 
   const [balanceVisible, setBalanceVisible] = useState(true);
   const linked = useDashboardAccounts(wallet.api.owner || "", {
-    token: store.token, refreshToken: store.refreshToken,
-    saveTokens: async (token, refresh) => { await store.login(token, refresh); },
+    token: store.token,
+    refreshToken: store.refreshToken,
+    saveTokens: async (token, refresh) => {
+      await store.login(token, refresh);
+    },
   });
-  const [selectedAccountId, setSelectedAccountId] = useState(OVERVIEW_ID);
-  const linkedAccounts = useMemo(() => dashboardBankAccounts(linked.accounts), [linked.accounts]);
+  const [accountMoving, setAccountMoving] = useState(false);
+  const [selectedAccountId, setSelectedAccountId] =
+    useState(WALLET_SELECTION_KEY);
+  const linkedAccounts = useMemo(
+    () => dashboardBankAccounts(linked.accounts),
+    [linked.accounts],
+  );
   const effectiveSelection = retainedSelection(selectedAccountId, linkedAccounts);
-  useEffect(() => { if (effectiveSelection !== selectedAccountId) setSelectedAccountId(effectiveSelection); }, [effectiveSelection, selectedAccountId]);
-  const selectedAccount = linkedAccounts.find(account => account.id === effectiveSelection);
-  const activity = useMemo(() => dashboardActivity(selectedAccount, wallet.ledger, !!wallet.balance && !wallet.error), [selectedAccount, wallet.ledger, wallet.balance, wallet.error]);
-  const scopedInsights = useMemo(() => dashboardInsightCards(activity), [activity]);
-  const openSelectedInsights = () => router.push({ pathname: "/insights", params: { accountId: effectiveSelection } });
-  const receiptId = useSyncExternalStore(subscribeCompletedTransaction, getCompletedTransaction, getCompletedTransaction);
-  const receipt = transactions.find(tx => tx.id === receiptId) || null;
+  useEffect(() => {
+    if (effectiveSelection !== selectedAccountId)
+      setSelectedAccountId(effectiveSelection);
+  }, [effectiveSelection, selectedAccountId]);
+  useEffect(() => {
+    const account = linkedAccounts.find(
+      (item) => bankSelectionKey(item.id) === effectiveSelection,
+    );
+    setFinancialAccountScope(
+      account ? bankAccountScope(account.id) : WALLET_ACCOUNT,
+    );
+  }, [effectiveSelection, linkedAccounts]);
+  const selectedAccount = linkedAccounts.find(
+    (account) => bankSelectionKey(account.id) === effectiveSelection,
+  );
+  const effectiveAccountId = selectedAccount?.id || OVERVIEW_ID;
+  const activity = useMemo(
+    () =>
+      dashboardActivity(
+        selectedAccount,
+        wallet.ledger,
+        wallet.balance !== null && !wallet.error,
+      ),
+    [selectedAccount, wallet.ledger, wallet.balance, wallet.error],
+  );
+  const scopedInsights = useMemo(
+    () => dashboardInsightCards(activity),
+    [activity],
+  );
+  const openSelectedInsights = () =>
+    router.push({
+      pathname: "/insights",
+      params: { accountId: effectiveAccountId },
+    });
+  const receiptId = useSyncExternalStore(
+    subscribeCompletedTransaction,
+    getCompletedTransaction,
+    getCompletedTransaction,
+  );
+  const receipt = transactions.find((tx) => tx.id === receiptId) || null;
   const [receiptReady, setReceiptReady] = useState(false);
-  useFocusEffect(useCallback(() => {
-    setReceiptReady(false);
-    if (!receiptId) return;
-    // Let the previous native sheet dismiss and the dashboard transition finish.
-    const timer = setTimeout(() => setReceiptReady(true), 450);
-    return () => { clearTimeout(timer); setReceiptReady(false); };
-  }, [receiptId]));
+  useFocusEffect(
+    useCallback(() => {
+      setReceiptReady(false);
+      if (!receiptId) return;
+      // Let the previous native sheet dismiss and the dashboard transition finish.
+      const timer = setTimeout(() => setReceiptReady(true), 450);
+      return () => {
+        clearTimeout(timer);
+        setReceiptReady(false);
+      };
+    }, [receiptId]),
+  );
 
   const recentTransactions = useMemo(() => {
     return [...transactions]
@@ -169,7 +257,7 @@ export default function App() {
   }, [transactions]);
 
   return (
-    <View
+    <SafeAreaView
       style={[
         styles.screen,
         {
@@ -179,21 +267,40 @@ export default function App() {
     >
       <ScrollView
         ref={tutorialScrollRef}
-        onScroll={event => { tutorialScrollOffset.current = event.nativeEvent.contentOffset.y; }}
+        onScroll={(event) => {
+          tutorialScrollOffset.current = event.nativeEvent.contentOffset.y;
+        }}
         scrollEventThrottle={16}
         style={styles.container}
         contentContainerStyle={styles.contentContainer}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={wallet.loading || linked.loading || transactionFeedState === "loading"} onRefresh={() => { linked.retry(); void wallet.reload().catch(() => {}); void refreshTransactions(true).catch(() => {}); void reloadBudgetWallet(true); }} tintColor={theme.accent} />}
+        refreshControl={
+          <RefreshControl
+            refreshing={
+              wallet.loading ||
+              linked.loading ||
+              transactionFeedState === "loading"
+            }
+            onRefresh={() => {
+              linked.retry();
+              void wallet.reload().catch(() => {});
+              void refreshTransactions(true).catch(() => {});
+              void reloadBudgetWallet(true);
+            }}
+            tintColor={theme.accent}
+          />
+        }
       >
+        <EmailVerificationBanner />
         {/* Header Container */}
         <View style={styles.headerContainer}>
-          <TouchableOpacity
+          <MotionPressable
             style={styles.profileContainer}
             onPress={() => router.push("/profile")}
-            activeOpacity={0.7}
           >
-            <View
+            <HomeStageView
+              stage="profile"
+              kind="scale"
               style={[
                 styles.avatarWrapper,
                 {
@@ -210,12 +317,38 @@ export default function App() {
               ) : (
                 <Ionicons name="person" size={20} color={theme.textPrimary} />
               )}
-            </View>
-            <View accessibilityLabel="Profile incomplete: information required" style={{ position: "absolute", top: 0, left: 29, width: 17, height: 17, borderRadius: 9, backgroundColor: theme.accent, borderWidth: 1.5, borderColor: theme.background, alignItems: "center", justifyContent: "center" }}>
-              <Text style={{ color: theme.onAccent, fontSize: 10, lineHeight: 12, fontWeight: "900" }}>!</Text>
-            </View>
+            </HomeStageView>
+            {emailVerification.status?.emailVerified === false && (
+              <View
+                accessibilityLabel="Email verification needed"
+                style={{
+                  position: "absolute",
+                  top: 0,
+                  left: 29,
+                  width: 17,
+                  height: 17,
+                  borderRadius: 9,
+                  backgroundColor: theme.accent,
+                  borderWidth: 1.5,
+                  borderColor: theme.background,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Text
+                  style={{
+                    color: theme.onAccent,
+                    fontSize: 10,
+                    lineHeight: 12,
+                    fontWeight: "900",
+                  }}
+                >
+                  !
+                </Text>
+              </View>
+            )}
 
-            <View style={styles.greetingTextWrap}>
+            <HomeStageView stage="greeting" style={styles.greetingTextWrap}>
               <Text
                 style={[
                   styles.greetingText,
@@ -226,44 +359,40 @@ export default function App() {
                 numberOfLines={1}
                 ellipsizeMode="tail"
               >
-                {firstName ? `Welcome, ${firstName}` : "Welcome"}
+                {firstName ? `Hi, ${firstName}` : "Hi"}
               </Text>
+            </HomeStageView>
+          </MotionPressable>
 
-              <Text
+          <HomeStageView
+            stage="controls"
+            kind="scale"
+            style={styles.headerIcons}
+          >
+            <TutorialTarget
+              id="home-qr"
+              scrollRef={tutorialScrollRef}
+              scrollOffsetRef={tutorialScrollOffset}
+            >
+              <MotionPressable
                 style={[
-                  styles.subGreetingText,
+                  styles.iconButton,
                   {
-                    color: theme.textSecondary,
+                    backgroundColor: theme.surface,
+                    borderColor: theme.border,
                   },
                 ]}
-                numberOfLines={1}
-                ellipsizeMode="tail"
+                onPress={() => router.push("/request")}
               >
-                Where did your money go today?
-              </Text>
-            </View>
-          </TouchableOpacity>
+                <Ionicons
+                  name="qr-code-outline"
+                  size={18}
+                  color={theme.textPrimary}
+                />
+              </MotionPressable>
+            </TutorialTarget>
 
-          <View style={styles.headerIcons}>
-            <TutorialTarget id="home-qr" scrollRef={tutorialScrollRef} scrollOffsetRef={tutorialScrollOffset}><TouchableOpacity
-              style={[
-                styles.iconButton,
-                {
-                  backgroundColor: theme.surface,
-                  borderColor: theme.border,
-                },
-              ]}
-              onPress={() => router.push("/request")}
-              activeOpacity={0.7}
-            >
-              <Ionicons
-                name="qr-code-outline"
-                size={18}
-                color={theme.textPrimary}
-              />
-            </TouchableOpacity></TutorialTarget>
-
-            <TouchableOpacity
+            <MotionPressable
               style={[
                 styles.iconButton,
                 {
@@ -273,7 +402,6 @@ export default function App() {
                 },
               ]}
               onPress={() => router.push("/notifications")}
-              activeOpacity={0.7}
             >
               <Ionicons
                 name="notifications-outline"
@@ -310,9 +438,9 @@ export default function App() {
                   </Text>
                 </View>
               )}
-            </TouchableOpacity>
+            </MotionPressable>
 
-            <TouchableOpacity
+            <MotionPressable
               style={[
                 styles.iconButton,
                 {
@@ -321,124 +449,188 @@ export default function App() {
                 },
               ]}
               onPress={() => router.push("/customerservice")}
-              activeOpacity={0.7}
             >
               <Ionicons
                 name="headset-outline"
                 size={20}
                 color={theme.textPrimary}
               />
-            </TouchableOpacity>
+            </MotionPressable>
+          </HomeStageView>
+        </View>
+
+        <TutorialTarget
+          id="home-overview"
+          scrollRef={tutorialScrollRef}
+          scrollOffsetRef={tutorialScrollOffset}
+        >
+          {/* Balance Section */}
+          <HomeStageView stage="card" kind="card">
+            <DashboardBankCarousel
+              accounts={linkedAccounts}
+              selectedId={effectiveSelection}
+              onSelect={setSelectedAccountId}
+              onMovingChange={setAccountMoving}
+              balance={wallet.balance ? wallet.balance.balanceKobo / 100 : null}
+              visible={
+                settings.loaded && balanceVisible && !preferences.privateMode
+              }
+              onToggleBalance={() => setBalanceVisible((visible) => !visible)}
+              onLink={() => router.push("/linkbank")}
+              onOpenAccounts={(accountId) =>
+                accountId
+                  ? router.push({
+                      pathname: "/linkedcards",
+                      params: { accountId },
+                    })
+                  : router.push("/wallet")
+              }
+              theme={theme}
+              dark={themeMode === "dark"}
+              loading={linked.loading}
+              error={linked.error}
+              onRetry={linked.retry}
+              walletLoading={wallet.loading}
+              walletError={wallet.error}
+              onRetryWallet={() => { void wallet.reload().catch(() => {}); }}
+            />
+          </HomeStageView>
+          {/* Quick Actions */}
+          <View style={styles.quickActions}>
+            <HomeStageView stage="deposit">
+              <MotionPressable
+                style={styles.action}
+                onPress={() => router.push("/deposit")}
+              >
+                <View
+                  style={[
+                    styles.actionIcon,
+                    {
+                      backgroundColor: theme.accent,
+                      shadowColor: theme.accent,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name="download-outline"
+                    size={22}
+                    color={actionIconColor}
+                  />
+                </View>
+
+                <Text
+                  style={[
+                    styles.actionText,
+                    {
+                      color: theme.textPrimary,
+                    },
+                  ]}
+                >
+                  Deposit
+                </Text>
+              </MotionPressable>
+            </HomeStageView>
+
+            <HomeStageView stage="withdraw">
+              <MotionPressable
+                style={styles.action}
+                onPress={() => router.push("/withdraw")}
+              >
+                <View
+                  style={[
+                    styles.actionIcon,
+                    {
+                      backgroundColor: theme.accent,
+                      shadowColor: theme.accent,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name="arrow-up-outline"
+                    size={20}
+                    color={actionIconColor}
+                  />
+                </View>
+
+                <Text
+                  style={[
+                    styles.actionText,
+                    {
+                      color: theme.textPrimary,
+                    },
+                  ]}
+                >
+                  Withdraw
+                </Text>
+              </MotionPressable>
+            </HomeStageView>
+
+            <HomeStageView stage="transfer">
+              <MotionPressable
+                style={styles.action}
+                onPress={() => router.push("/transfer")}
+              >
+                <View
+                  style={[
+                    styles.actionIcon,
+                    {
+                      backgroundColor: theme.accent,
+                      shadowColor: theme.accent,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name="swap-horizontal-outline"
+                    size={21}
+                    color={actionIconColor}
+                  />
+                </View>
+
+                <Text
+                  style={[
+                    styles.actionText,
+                    {
+                      color: theme.textPrimary,
+                    },
+                  ]}
+                >
+                  Transfer
+                </Text>
+              </MotionPressable>
+            </HomeStageView>
           </View>
-        </View>
-
-        {/* Balance Section */}
-        <DashboardBankCarousel
-          accounts={linkedAccounts} selectedId={effectiveSelection} onSelect={setSelectedAccountId}
-          balance={wallet.balance ? wallet.balance.balanceKobo / 100 : null} visible={settings.loaded && balanceVisible && !preferences.privateMode}
-          onToggleBalance={() => setBalanceVisible(visible => !visible)}
-          onLink={() => router.push("/linkbank")}
-          onOpenAccounts={accountId => accountId ? router.push({ pathname: "/linkedcards", params: { accountId } }) : router.push("/wallet")}
-          theme={theme} dark={themeMode === "dark"}
-          loading={linked.loading} error={linked.error} onRetry={linked.retry}
-        />
-        {/* Quick Actions */}
-        <View style={styles.quickActions}>
-          <TouchableOpacity
-            style={styles.action}
-            onPress={() => router.push("/deposit")}
-            activeOpacity={0.7}
-          >
-            <View
-              style={[
-                styles.actionIcon,
-                {
-                  backgroundColor: theme.accent,
-                  shadowColor: theme.accent,
-                },
-              ]}
-            >
-              <Ionicons name="download-outline" size={22} color={actionIconColor} />
-            </View>
-
-            <Text
-              style={[
-                styles.actionText,
-                {
-                  color: theme.textPrimary,
-                },
-              ]}
-            >
-              Deposit
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.action}
-            onPress={() => router.push("/withdraw")}
-            activeOpacity={0.7}
-          >
-            <View
-              style={[
-                styles.actionIcon,
-                {
-                  backgroundColor: theme.accent,
-                  shadowColor: theme.accent,
-                },
-              ]}
-            >
-              <Ionicons name="arrow-up-outline" size={20} color={actionIconColor} />
-            </View>
-
-            <Text
-              style={[
-                styles.actionText,
-                {
-                  color: theme.textPrimary,
-                },
-              ]}
-            >
-              Withdraw
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.action}
-            onPress={() => router.push("/transfer")}
-            activeOpacity={0.7}
-          >
-            <View
-              style={[
-                styles.actionIcon,
-                {
-                  backgroundColor: theme.accent,
-                  shadowColor: theme.accent,
-                },
-              ]}
-            >
-              <Ionicons
-                name="swap-horizontal-outline"
-                size={21}
-                color={actionIconColor}
-              />
-            </View>
-
-            <Text
-              style={[
-                styles.actionText,
-                {
-                  color: theme.textPrimary,
-                },
-              ]}
-            >
-              Transfer
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        {preferences.showInsights && <TutorialTarget id="home-insights" scrollRef={tutorialScrollRef} scrollOffsetRef={tutorialScrollOffset}><HomeCarousel key={effectiveSelection} title="Smart insights" link="See all" onViewAll={openSelectedInsights}
-          theme={theme} themeMode={themeMode} themePreference={themePreference}
-          cards={scopedInsights.map((insight, index) => ({ ...insight, tint: ["#F3EBF1", "#F8F2F7", "#EEE4F0"][index % 3], color: "#4B2C40", onPress: openSelectedInsights }))} /></TutorialTarget>}
+        </TutorialTarget>
+        {preferences.showInsights && (
+          <HomeStageView stage="insights">
+            <MotionSwap identity={effectiveSelection} hidden={accountMoving}>
+              <TutorialTarget
+                id="home-insights"
+                scrollRef={tutorialScrollRef}
+                scrollOffsetRef={tutorialScrollOffset}
+              >
+                <HomeCarousel
+                  key={effectiveSelection}
+                  title="Smart insights"
+                  link="See all"
+                  onViewAll={openSelectedInsights}
+                  theme={theme}
+                  themeMode={themeMode}
+                  themePreference={themePreference}
+                  cards={scopedInsights.map((insight) => ({
+                    ...insight,
+                    onPress: openSelectedInsights,
+                  }))}
+                  emptyState={{
+                    icon: "bulb-outline",
+                    title: "No insights yet",
+                    message:
+                      "Link a bank account or record some transactions to see personalised insights here.",
+                  }}
+                />
+              </TutorialTarget>
+            </MotionSwap>
+          </HomeStageView>
+        )}
 
         <PlanningCarousels
           wallet={budgetWallet}
@@ -456,120 +648,167 @@ export default function App() {
           tutorialScrollOffsetRef={tutorialScrollOffset}
         />
 
-        {/* Recent Transactions */}
-        <View
-          style={[
-            styles.sectionHeader,
-            {
-              marginTop: 24,
-            },
-          ]}
-        >
-          <Text
+        <HomeStageView stage="activity">
+          {/* Recent Transactions */}
+          <View
             style={[
-              styles.sectionTitle,
+              styles.sectionHeader,
               {
-                color: theme.textPrimary,
+                marginTop: 24,
               },
             ]}
           >
-            Recent transactions
-          </Text>
-
-          <TouchableOpacity
-            onPress={() => router.push("/transaction-history")}
-            activeOpacity={0.7}
-          >
             <Text
               style={[
-                styles.viewAllText,
+                styles.sectionTitle,
                 {
-                  color: theme.accentSecondary,
+                  color: theme.textPrimary,
                 },
               ]}
             >
-              View all
+              Recent transactions
             </Text>
-          </TouchableOpacity>
-        </View>
 
-        <Text style={{ color: theme.textSecondary, fontSize: 11, paddingBottom: 8 }}>Your account activity</Text>
-        {transactionFeedError ? <TouchableOpacity accessibilityRole="button" onPress={() => void refreshTransactions(true).catch(() => {})} style={{ paddingBottom: 8 }}><Text style={{ color: theme.accent, fontSize: 11 }}>Couldn’t refresh your transactions. Tap to retry.</Text></TouchableOpacity>
-          : transactionFeedState === "loading" ? <Text style={{ color: theme.textSecondary, fontSize: 11, paddingBottom: 8 }}>Refreshing your transactions…</Text> : null}
-
-        <View
-          style={[
-            styles.transactionsContainer,
-            {
-              backgroundColor: theme.surface,
-              borderColor: theme.border,
-            },
-          ]}
-        >
-          {recentTransactions.length > 0 ? (
-            recentTransactions.map((tx, index) => {
-              const isIncome = tx.type === "income";
-
-              const meta =
-                categoryMeta[tx.category || "Others"] || categoryMeta.Others;
-
-              return (
-                <View key={tx.id || `${tx.title}-${index}`}>
-                  <Transaction
-                    icon={isIncome ? "arrow-down-outline" : meta.icon}
-                    tint={isIncome ? theme.accentSoft : meta.soft}
-                    color={isIncome ? theme.success : theme.accent}
-                    name={tx.title || "Transaction"}
-                    category={tx.status ? `${tx.category} · ${tx.status}` : tx.category || "Others"}
-                    amount={`${isIncome ? "+" : "-"}${formatCurrency(
-                      Number(tx.amount || 0),
-                      typeof tx.currency === "string" ? tx.currency : "NGN",
-                    )}`}
-                    time={getTimeLabel(tx.date)}
-                    positive={isIncome}
-                    theme={theme}
-                  />
-
-                  {index < recentTransactions.length - 1 && (
-                    <View
-                      style={[
-                        styles.rowDivider,
-                        {
-                          backgroundColor: theme.border,
-                        },
-                      ]}
-                    />
-                  )}
-                </View>
-              );
-            })
-          ) : (
-            <View
-              style={[
-                styles.emptyStateCard,
-                {
-                  backgroundColor: theme.surfaceSoft,
-                  borderColor: theme.border,
-                },
-              ]}
+            <MotionPressable
+              onPress={() => router.push("/transaction-history")}
             >
               <Text
                 style={[
-                  styles.emptyStateText,
+                  styles.viewAllText,
                   {
-                    color: theme.textSecondary,
+                    color: theme.accentSecondary,
                   },
                 ]}
               >
-                {transactionFeedError ? "Your transactions couldn't be loaded." : transactionFeedState !== "ready" ? "Loading your transactions…" : "No transactions yet."}
+                View all
               </Text>
-            </View>
-          )}
-        </View>
+            </MotionPressable>
+          </View>
+
+          <Text
+            style={{
+              color: theme.textSecondary,
+              fontSize: 11,
+              paddingBottom: 8,
+            }}
+          >
+            Your account activity
+          </Text>
+          {transactionFeedError ? (
+            <MotionPressable
+              accessibilityRole="button"
+              onPress={() => void refreshTransactions(true).catch(() => {})}
+              style={{ paddingBottom: 8 }}
+            >
+              <Text style={{ color: theme.accent, fontSize: 11 }}>
+                Couldn’t refresh your transactions. Tap to retry.
+              </Text>
+            </MotionPressable>
+          ) : transactionFeedState === "loading" ? (
+            <Text
+              style={{
+                color: theme.textSecondary,
+                fontSize: 11,
+                paddingBottom: 8,
+              }}
+            >
+              Refreshing your transactions…
+            </Text>
+          ) : null}
+
+          <View
+            style={[
+              styles.transactionsContainer,
+              {
+                backgroundColor: theme.surface,
+                borderColor: theme.border,
+              },
+            ]}
+          >
+            {recentTransactions.length > 0 ? (
+              recentTransactions.map((tx, index) => {
+                const isIncome = tx.type === "income";
+
+                const meta =
+                  categoryMeta[tx.category || "Others"] || categoryMeta.Others;
+
+                return (
+                  <View key={tx.id || `${tx.title}-${index}`}>
+                    <Transaction
+                      icon={isIncome ? "arrow-down-outline" : meta.icon}
+                      tint={isIncome ? theme.accentSoft : meta.soft}
+                      color={isIncome ? theme.success : theme.accent}
+                      name={tx.title || "Transaction"}
+                      category={
+                        tx.status
+                          ? `${tx.category} · ${tx.status}`
+                          : tx.category || "Others"
+                      }
+                      amount={`${isIncome ? "+" : "-"}${formatCurrency(
+                        Number(tx.amount || 0),
+                        typeof tx.currency === "string" ? tx.currency : "NGN",
+                      )}`}
+                      time={getTimeLabel(tx.date)}
+                      positive={isIncome}
+                      theme={theme}
+                    />
+
+                    {index < recentTransactions.length - 1 && (
+                      <View
+                        style={[
+                          styles.rowDivider,
+                          {
+                            backgroundColor: theme.border,
+                          },
+                        ]}
+                      />
+                    )}
+                  </View>
+                );
+              })
+            ) : (
+              <View
+                style={[
+                  styles.emptyStateCard,
+                  {
+                    backgroundColor: theme.surfaceSoft,
+                    borderColor: theme.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.emptyStateText,
+                    {
+                      color: theme.textSecondary,
+                    },
+                  ]}
+                >
+                  {transactionFeedError
+                    ? "Your transactions couldn't be loaded."
+                    : transactionFeedState !== "ready"
+                      ? "Loading your transactions…"
+                      : "No transactions yet."}
+                </Text>
+              </View>
+            )}
+          </View>
+        </HomeStageView>
       </ScrollView>
-      <TransactionReceiptModal visible={receiptReady && !!receipt} transaction={receipt} onClose={clearCompletedTransaction}
-        onViewReceipt={() => { if (!receipt) return; clearCompletedTransaction(); router.push({ pathname: "/transaction-details", params: { id: receipt.id } }); }} />
-    </View>
+      <TransactionReceiptModal
+        visible={receiptReady && !!receipt}
+        transaction={receipt}
+        onClose={clearCompletedTransaction}
+        onViewReceipt={() => {
+          if (!receipt) return;
+          clearCompletedTransaction();
+          router.push({
+            pathname: "/transaction-details",
+            params: { id: receipt.id },
+          });
+        }}
+      />
+    </SafeAreaView>
   );
 }
 
@@ -595,7 +834,7 @@ function Transaction({
   theme: ReturnType<typeof getThemePalette>;
 }) {
   return (
-    <TouchableOpacity activeOpacity={0.72} style={styles.transactionItem}>
+    <MotionPressable style={styles.transactionItem}>
       <View style={styles.transLeft}>
         <View
           style={[
@@ -665,7 +904,7 @@ function Transaction({
           {time}
         </Text>
       </View>
-    </TouchableOpacity>
+    </MotionPressable>
   );
 }
 
@@ -680,7 +919,7 @@ const styles = StyleSheet.create({
 
   contentContainer: {
     paddingHorizontal: 20,
-    paddingTop: 50,
+    paddingTop: 16,
     paddingBottom: 110,
   },
 
@@ -718,11 +957,6 @@ const styles = StyleSheet.create({
   greetingText: {
     fontSize: 14,
     fontWeight: "700",
-  },
-
-  subGreetingText: {
-    fontSize: 11,
-    marginTop: 2,
   },
 
   headerIcons: {
@@ -799,113 +1033,6 @@ const styles = StyleSheet.create({
   viewAllText: {
     fontSize: 12,
     fontWeight: "600",
-  },
-
-  insightCarousel: {
-    gap: 12,
-    paddingRight: 20,
-  },
-
-  insightCard: {
-    borderRadius: 21,
-    flexDirection: "row",
-    minHeight: 122,
-    padding: 16,
-    width: 306,
-  },
-
-  insightIcon: {
-    alignItems: "center",
-    borderRadius: 14,
-    height: 42,
-    justifyContent: "center",
-    marginRight: 12,
-    width: 42,
-  },
-
-  insightCopy: {
-    flex: 1,
-    paddingRight: 5,
-  },
-
-  insightTitle: {
-    fontSize: 14,
-    fontWeight: "700",
-    marginTop: 2,
-  },
-
-  insightText: {
-    fontSize: 12,
-    lineHeight: 17,
-    marginTop: 6,
-  },
-
-  insightChevron: {
-    alignSelf: "center",
-  },
-
-  dots: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 5,
-    justifyContent: "center",
-    marginTop: 13,
-  },
-
-  dot: {
-    borderRadius: 3,
-    height: 5,
-    width: 5,
-  },
-
-  activeDot: {
-    width: 16,
-  },
-
-  groupSection: {
-    marginTop: 18,
-  },
-
-  groupCarousel: {
-    gap: 12,
-    paddingRight: 20,
-  },
-
-  groupCard: {
-    alignItems: "flex-start",
-    borderRadius: 18,
-    borderWidth: 1,
-    flexDirection: "row",
-    padding: 12,
-    width: 260,
-  },
-
-  groupAvatar: {
-    borderRadius: 24,
-    height: 48,
-    marginRight: 12,
-    width: 48,
-  },
-
-  groupCardCopy: {
-    flex: 1,
-    justifyContent: "center",
-    minWidth: 0,
-  },
-
-  groupCardTitle: {
-    fontSize: 14,
-    fontWeight: "700",
-  },
-
-  groupCardSubtitle: {
-    fontSize: 12,
-    marginTop: 4,
-  },
-
-  groupCardMeta: {
-    fontSize: 11,
-    marginTop: 3,
   },
 
   transactionsContainer: {
@@ -999,6 +1126,3 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
 });
-
-
-

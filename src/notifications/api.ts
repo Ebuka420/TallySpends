@@ -1,5 +1,5 @@
 import { API_URL } from "../api";
-import { refreshSession, sessionHasExpired, SessionExpiredError } from "../session";
+import { refreshSession, expireSession, sessionHasExpired, SessionExpiredError } from "../session";
 
 export type NotificationSession = {
   token: string | null;
@@ -44,6 +44,7 @@ export async function registerPushToken(
   let response = await request();
   if (response.status === 401 && await refresh()) response = await request();
   checkCancelled();
+  if (response.status === 401) { await expireSession(); throw new SessionExpiredError(); }
   if (response.status !== 200) throw new Error(response.status === 401
     ? "Sign in again to enable push notifications."
     : "Push registration couldn't be confirmed. It will retry when the app is active.");

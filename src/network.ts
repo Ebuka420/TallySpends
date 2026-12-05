@@ -1,7 +1,7 @@
 import { API_URL } from "./api";
 import { expireSession, refreshSession, SessionExpiredError, sessionHasExpired } from "./session";
 export type ApiSession = { token: string | null; refreshToken: string | null; saveTokens: (token: string, refresh: string) => Promise<void> };
-export type ApiResponse = { status: number; data: unknown };
+export type ApiResponse = { status: number; data: unknown; retryAfter?: string | null };
 export type ApiRequest = (path: string, init?: RequestInit) => Promise<ApiResponse>;
 export function createApiRequest(session: ApiSession, signal: AbortSignal, send: typeof fetch = fetch): ApiRequest {
   let token = session.token;
@@ -35,6 +35,6 @@ export function createApiRequest(session: ApiSession, signal: AbortSignal, send:
     }
     if (response.status === 401) { await expireSession(); throw new SessionExpiredError(); }
     const data = response.status === 204 ? null : await response.json().catch(() => null);
-    return { status: response.status, data };
+    return { status: response.status, data, retryAfter: response.headers.get("Retry-After") };
   };
 }

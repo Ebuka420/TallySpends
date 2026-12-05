@@ -1,5 +1,6 @@
 ﻿import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { NotificationItem } from '../store';
+import { persistAccountData } from '../security/accountDataGuard';
 type Snapshot = { owner: string | null; items: NotificationItem[]; loading: boolean; error: string | null };
 let snapshot: Snapshot = { owner: null, items: [], loading: false, error: null };
 let epoch = 0;
@@ -35,7 +36,7 @@ export function changeNotifications(change: (items: NotificationItem[]) => Notif
     if (epoch !== started) return;
     const items = saved ? JSON.parse(saved) : snapshot.items;
     const next = change(Array.isArray(items) ? items : []);
-    await AsyncStorage.setItem(notificationKey(owner), JSON.stringify(next));
+    await persistAccountData(owner, () => AsyncStorage.setItem(notificationKey(owner), JSON.stringify(next)));
     if (epoch === started) publish({ items: next, error: null });
   }).catch(() => { if (epoch === started) publish({ error: "Couldn't save your notifications." }); });
   queue = job; return job;

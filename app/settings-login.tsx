@@ -1,10 +1,11 @@
+import BackButton from "../components/BackButton";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import React, { useState } from "react";
 import {
     Alert,
     Pressable,
-    SafeAreaView,
     ScrollView,
     StyleSheet,
     Switch,
@@ -41,9 +42,7 @@ export default function SettingsLoginScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.headerContainer}>
-        <Pressable style={styles.backButton} onPress={() => router.back()}>
-          <Ionicons name="chevron-back" size={24} color={theme.textPrimary} />
-        </Pressable>
+        <BackButton color={theme.textPrimary} />
         <Text style={styles.headerTitle}>Login Settings</Text>
         <View style={styles.headerSpacer} />
       </View>
@@ -52,17 +51,7 @@ export default function SettingsLoginScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.heroCard}>
-          <View style={styles.heroIconCircle}>
-            <Ionicons name="lock-closed-outline" size={22} color={theme.accent} />
-          </View>
-          <View style={styles.heroTextWrap}>
-            <Text style={styles.heroTitle}>Secure access</Text>
-            <Text style={styles.heroSubtitle}>
-              Set a login setup that feels quick, safe, and comfortable for you.
-            </Text>
-          </View>
-        </View>
+
 
         <View style={styles.card}><View style={styles.cardTextWrap}>
           <Text style={styles.cardTitle}>Six-digit app PIN</Text>
@@ -124,38 +113,9 @@ const getStyles = (theme: any) =>
       paddingTop: 12,
       paddingBottom: 16,
     },
-    backButton: { padding: 4 },
-    headerTitle: { fontSize: 20, fontWeight: "700", color: theme.textPrimary },
+    headerTitle: { flexShrink: 1, textAlign: "center", fontSize: 20, fontWeight: "700", color: theme.textPrimary },
     headerSpacer: { width: 32 },
     scrollContent: { paddingBottom: 28, paddingHorizontal: 20 },
-    heroCard: {
-      flexDirection: "row",
-      backgroundColor: theme.surface,
-      borderRadius: 18,
-      padding: 16,
-      marginBottom: 16,
-      shadowColor: theme.shadow,
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: 0.05,
-      shadowRadius: 8,
-      elevation: 1,
-    },
-    heroIconCircle: {
-      width: 46,
-      height: 46,
-      borderRadius: 23,
-      alignItems: "center",
-      justifyContent: "center",
-      marginRight: 12,
-    },
-    heroTextWrap: { flex: 1 },
-    heroTitle: {
-      fontSize: 15,
-      fontWeight: "700",
-      color: theme.textPrimary,
-      marginBottom: 4,
-    },
-    heroSubtitle: { fontSize: 12.5, color: theme.textSecondary, lineHeight: 18 },
     card: {
       flexDirection: "row",
       alignItems: "center",

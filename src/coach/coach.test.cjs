@@ -4,8 +4,9 @@ require("../testStorage.cjs");
 const fs = require('node:fs');
 const ts = require('typescript');
 require.extensions['.ts'] = (module, filename) => module._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText, filename);
-const { actionOffset, hoveredAction, COACH_BUTTON } = require("./menu.ts");
+const { actionOffset, coachRestingTop, hoveredAction, COACH_BUTTON } = require("./menu.ts");
 const { requestCoachReply } = require("./chat.ts");
+const { coachFinancialFacts } = require("./history.ts");
 const { API_URL } = require("../api.ts");
 require('node:test').beforeEach(() => require('../session.ts').beginSession());
 
@@ -37,6 +38,57 @@ test("the fan stays inside a small portrait screen when docked at either edge", 
     }
   }
 });
+test("the coach anchor rests above navigation with stable clearance across safe-area insets", () => {
+  for (const [height, bottomInset] of [[844, 34], [800, 24], [720, 0]]) {
+    const minY = 26;
+    const top = coachRestingTop(height, COACH_BUTTON, bottomInset, minY);
+    assert.equal(height - top - COACH_BUTTON, bottomInset + 72);
+    assert.ok(top >= minY);
+  }
+});
+test("all-account coach context distinguishes budgets from manually recorded activity", () => {
+  const facts = coachFinancialFacts("A", {
+    version: 1,
+    userId: "A",
+    openingBalance: 125000,
+    backend: { budgetId: 9, period: "2026-11", totalAmount: 500000, totalSpent: 125000, remaining: 375000 },
+    budgets: [{ id: "budget-9-category-1", userId: "A", name: "Food", category: "Food & Dining", allocatedAmount: 200000, spentAmount: 50000, remainingAmount: 150000, period: "custom", startDate: "2026-11-01", status: "active", createdAt: "", updatedAt: "" }],
+    savings: [{ id: "1", name: "Emergency", kind: "personal", ownerTag: "@a", target: 100000, saved: 25000, unlockDate: "", status: "active", participants: [], activity: [], createdAt: "", updatedAt: "" }],
+    transactions: [],
+    activity: [],
+    operations: [],
+    deductions: {},
+    review: {},
+  }, [
+    { id: "1", title: "Salary", amount: 1000, category: "Other", type: "income", source: "Manual", date: "2026-11-28T00:00:00Z" },
+    { id: "2", title: "Food", amount: 250, category: "Food & Dining", type: "expense", source: "Manual", date: "2026-11-28T00:00:00Z" },
+  ]);
+  assert.ok(facts.some(fact => fact.text.includes("selected financial context is All Accounts")));
+  assert.ok(facts.every(fact => !fact.text.includes("Wallet balance")));
+  assert.ok(facts.some(fact => fact.text.includes("2026-11 budget")));
+  assert.ok(facts.some(fact => fact.text.includes("income NGN 1,000.00, expenses NGN 250.00")));
+});
+test("coach financial context is unavailable rather than fabricated", () => {
+  const facts = coachFinancialFacts("A", null, [], "Couldn't load transactions");
+  assert.ok(facts.some(fact => fact.text.includes("Financial account data is unavailable")));
+  assert.ok(facts.some(fact => fact.text.includes("do not estimate")));
+});
+test("linked-bank and wallet Coach context never borrows all-account transactions", () => {
+  const { bankAccountScope, WALLET_ACCOUNT } = require("../financialAccountContext.ts");
+  const wallet = {
+    version: 1, userId: "A", openingBalance: 125000,
+    backend: { budgetId: 9, period: "2026-11", totalAmount: 500000, totalSpent: 125000, remaining: 375000 },
+    budgets: [], savings: [], transactions: [], activity: [], operations: [], deductions: {}, review: {},
+  };
+  const transactions = [{ id: "1", title: "Mixed source", amount: 100, category: "Other", type: "expense", source: "BankSync", date: "2026-11-28T00:00:00Z" }];
+  const bank = coachFinancialFacts("A", wallet, transactions, null, bankAccountScope("101"));
+  assert.equal(bank.length, 2);
+  assert.ok(bank.every(fact => !fact.text.includes("NGN 1,250.00") && !fact.text.includes("500,000")));
+  const walletFacts = coachFinancialFacts("A", wallet, transactions, null, WALLET_ACCOUNT);
+  assert.equal(walletFacts.length, 2);
+  assert.ok(walletFacts.some(fact => fact.text.includes("NGN 1,250.00")));
+  assert.ok(walletFacts.every(fact => !fact.text.includes("Mixed source")));
+});
 test("chat keeps the existing API contract and returns only a valid reply", async () => {
   const signal = new AbortController().signal;
   const reply = await requestCoachReply("Help with a budget", "test-token", signal, async (url, options) => {
@@ -53,6 +105,8 @@ test("missing authentication, server failures and empty replies stay retryable e
   await assert.rejects(requestCoachReply("Question", null, signal, () => { throw Error("Must not call the API"); }), /Sign in again/);
   await assert.rejects(requestCoachReply("Question", null, signal), error => error.requiresSignIn === true);
   await assert.rejects(requestCoachReply("Question", "test", signal, async () => ({ ok: false, status: 401 })), /session has expired/);
+  assert.equal(require("../session.ts").sessionHasExpired(), true);
+  await require("../session.ts").beginSession();
   await assert.rejects(requestCoachReply("Question", "test", signal, async () => ({ ok: false, status: 500 })), /couldn't connect/);
   await assert.rejects(requestCoachReply("Question", "test", signal, async () => ({ ok: true, json: async () => { throw new SyntaxError("Invalid response"); } })), /couldn't finish/);
   for (const data of [null, {}, { assistantMessage: { content: " " } }, { assistantMessage: { content: {} } }]) {

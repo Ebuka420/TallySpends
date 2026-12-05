@@ -23,7 +23,7 @@ export default function SecurityGate({ children, authenticated }: { children: Re
 function SecuritySession({ children, authenticated }: { children: ReactNode; authenticated: boolean }) {
   const profile = useSyncExternalStore(subscribeProfile, getProfileSnapshot, getProfileSnapshot);
   const owner = profile.scope;
-  const { theme, logout, login } = useAppStore();
+  const { theme, logout, login, setupIncomplete, onboardingStage, saveSetupStage } = useAppStore();
   const [loadedOwner, setLoadedOwner] = useState<string | null>(null);
   const [locked, setLocked] = useState(true);
   const [exists, setExists] = useState(false);
@@ -115,7 +115,11 @@ function SecuritySession({ children, authenticated }: { children: ReactNode; aut
     const challenge = confirmation.current.challenge;
     if (!exists || reset) {
       if (exists && recovering.current !== owner) throw new Error("Verify your account password before resetting the PIN.");
-      await createPin(owner, pin); assertCurrent(owner, generation); recovering.current = null; setExists(true); setBiometricState(false);
+      await createPin(owner, pin);
+      assertCurrent(owner, generation);
+      if (!exists && setupIncomplete && onboardingStage === "pin") await saveSetupStage("complete");
+      assertCurrent(owner, generation);
+      recovering.current = null; setExists(true); setBiometricState(false);
     } else { await verifyPin(owner, pin); assertCurrent(owner, generation); }
     if (forTransfer) { if (!finishTransfer(true, challenge)) throw new Error("This confirmation was cancelled. Please try again."); } else { takeDeviceLockSnapshot(); setLocked(false); }
   };

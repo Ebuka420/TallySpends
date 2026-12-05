@@ -1,20 +1,23 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ScrollViewInstance } from "react-native";
+import { Alert, ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ScrollViewInstance } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
+import { bankCardPalette } from "../src/banking/branding";
+import { useApi } from "../src/useApi";
+import { unlinkBankAccount } from "../src/banking/unlink";
 import BankLogo from "../components/BankLogo";
 import BrandMark from "../components/BrandMark";
 import { useThemeTokens } from "../src/ThemeExperience";
 import { accountInsights, accountMoney, selectLinkedAccount, type AccountPeriod } from "../src/banking/insights";
-import { bankCardPalette } from "../src/banking/branding";
 import type { BankSession, LinkedBankAccount } from "../src/banking/backend";
 import { useDashboardAccounts } from "../src/banking/useDashboardAccounts";
 import { getProfileSnapshot, subscribeProfile } from "../src/profile/repository";
 import { usePreferences } from "../src/settings";
 import { useAppStore } from "../src/store";
 import type { ThemePalette } from "../src/theme";
+import { bankAccountScope, setFinancialAccountScope } from "../src/financialAccountContext";
 
 export default function LinkedCardsScreen() {
   const store = useAppStore();
@@ -28,6 +31,10 @@ export default function LinkedCardsScreen() {
 
 function LinkedAccounts({ owner, requested, session }: { owner: string; requested?: string; session: BankSession }) {
   const theme = useThemeTokens();
+  const api = useApi();
+  const unlinkLock = useRef(false);
+  const [unlinking, setUnlinking] = useState(false);
+  const [unlinkError, setUnlinkError] = useState<string | null>(null);
   const router = useRouter();
   const preferences = usePreferences();
   const linked = useDashboardAccounts(owner, session);
@@ -37,6 +44,7 @@ function LinkedAccounts({ owner, requested, session }: { owner: string; requeste
   const [visibleTransactions, setVisibleTransactions] = useState(5);
   const hidden = hiddenOverride ?? (!preferences.loaded || preferences.values.privateMode);
   const selected = selectLinkedAccount(linked.accounts, selectedId);
+  useEffect(() => { if (selected) setFinancialAccountScope(bankAccountScope(selected.id)); }, [selected?.id]);
   const insights = useMemo(() => selected ? accountInsights(selected, period) : null, [selected, period]);
   const { width, fontScale } = useWindowDimensions();
   const cardWidth = Math.min(320, Math.max(240, width - 72));
@@ -50,6 +58,22 @@ function LinkedAccounts({ owner, requested, session }: { owner: string; requeste
   const topCategory = insights?.categories[0];
   const net = insights?.net;
   const openLink = () => router.push("/linkbank");
+  const confirmUnlink = () => {
+    if (!selected || unlinkLock.current) return;
+    const account = selected;
+    Alert.alert("Unlink bank account?", "Disconnect " + account.bankName + " from TallySpends? This does not close your bank account.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Unlink", style: "destructive", onPress: async () => {
+        if (unlinkLock.current) return;
+        unlinkLock.current = true; setUnlinking(true); setUnlinkError(null);
+        try {
+          await api.run(request => unlinkBankAccount(account.id, request));
+          linked.removeConfirmed(account.id); setSelectedId(undefined); linked.retry();
+        } catch (error) { setUnlinkError(error instanceof Error ? error.message : "Couldn't unlink this account. Please refresh and retry."); }
+        finally { unlinkLock.current = false; setUnlinking(false); }
+      } },
+    ]);
+  };
   const text = { color: theme.textPrimary };
   const muted = { color: theme.textSecondary };
   const surface = { backgroundColor: theme.surface, borderColor: theme.border };
@@ -64,11 +88,6 @@ function LinkedAccounts({ owner, requested, session }: { owner: string; requeste
         style={[s.iconButton, { backgroundColor: theme.accent, borderColor: theme.accent }]}><Ionicons name="add" size={23} color={theme.onAccent} /></Pressable>
     </View>
     <ScrollView contentContainerStyle={s.content} refreshControl={<RefreshControl refreshing={linked.loading} onRefresh={linked.retry} tintColor={theme.accent} />}>
-      <View style={s.intro}>
-        <Text style={[s.eyebrow, { color: theme.accent }]}>YOUR MONEY, CONNECTED</Text>
-        <Text accessibilityRole="header" style={[s.pageTitle, text]}>A clearer view.{"\n"}Account by account.</Text>
-        <Text style={[s.copy, muted]}>Follow each account from its balance to the little details behind your spending.</Text>
-      </View>
 
       <View style={s.network}>
         <View style={[s.root, surface]}>
@@ -81,7 +100,7 @@ function LinkedAccounts({ owner, requested, session }: { owner: string; requeste
           contentContainerStyle={s.branches} snapToInterval={cardWidth + 14} decelerationRate="fast">
           {linked.accounts.map(account => {
             const active = selected?.id === account.id;
-            const brand = bankCardPalette(account, theme.hero);
+            const brand = bankCardPalette(account);
             const color = brand.background;
             return <View key={account.id} style={{ width: cardWidth + 14, alignItems: "center" }}>
               <View style={{ height: 1, width: "100%", backgroundColor: theme.border }} />
@@ -93,7 +112,7 @@ function LinkedAccounts({ owner, requested, session }: { owner: string; requeste
                   <Path d="M210 -30 C120 100 350 90 290 250 M280 -30 C175 70 365 140 310 250" fill="none" stroke={brand.accent} opacity={.13} strokeWidth={1} />
                 </Svg>
                 <View style={s.row}>
-                  <View style={[s.bankIcon, { backgroundColor: brand.badge }]}><BankLogo bank={account} size={25} color={brand.ink} /></View>
+                  <View style={s.bankIcon}><BankLogo bank={account} onCard size={34} color={brand.ink} /></View>
                   <Text numberOfLines={2} style={[s.bankName, { color: brand.ink }]}>{account.bankName}</Text>
                   <Ionicons name={active ? "checkmark-circle" : "ellipse-outline"} size={20} color={brand.ink} />
                 </View>
@@ -119,6 +138,11 @@ function LinkedAccounts({ owner, requested, session }: { owner: string; requeste
         </View>}
       </View>
 
+      {selected && <Pressable accessibilityRole="button" onPress={confirmUnlink} disabled={unlinking}
+        style={[s.primaryButton, { marginHorizontal: 20, backgroundColor: theme.surface, borderColor: theme.border, borderWidth: 1 }]}>
+        <Text style={{ color: theme.textPrimary, fontWeight: "700" }}>{unlinking ? "Unlinking..." : "Unlink " + selected.bankName}</Text>
+      </Pressable>}
+      {unlinkError && <Text accessibilityRole="alert" style={{ color: theme.textSecondary, marginHorizontal: 20, marginTop: 12 }}>{unlinkError}</Text>}
       {!linked.accounts.length && <View style={{ alignItems: "center", paddingHorizontal: 28, marginTop: -20 }}>
         <View style={[s.trunk, { backgroundColor: theme.border }]} />
         <View style={{ flexDirection: "row", width: "100%" }}>
@@ -226,9 +250,7 @@ const s = StyleSheet.create({
   headerTitle: { flex: 1, textAlign: "center", fontSize: 17, fontWeight: "700" },
   iconButton: { width: 44, height: 44, borderRadius: 16, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   content: { paddingBottom: 36, gap: 20, maxWidth: 760, width: "100%", alignSelf: "center" },
-  intro: { paddingHorizontal: 24, paddingTop: 10, gap: 12 },
   eyebrow: { fontSize: 10, letterSpacing: 1.5, fontWeight: "800" },
-  pageTitle: { fontSize: 32, fontWeight: "800", letterSpacing: -1.2, lineHeight: 39 },
   copy: { fontSize: 13, lineHeight: 20 }, small: { fontSize: 11, lineHeight: 17 },
   network: { alignItems: "center", paddingTop: 6 },
   root: { flexDirection: "row", alignItems: "center", gap: 9, borderWidth: 1, borderRadius: 18, paddingVertical: 11, paddingHorizontal: 14 },

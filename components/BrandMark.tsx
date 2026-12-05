@@ -16,7 +16,7 @@ export default function BrandMark({ size = 64, palette }: { size?: number; dark?
       </Mask>
       <LinearGradient id={`${id}ink`} x1="0" y1="0" x2="1" y2="1">
         <Stop offset="0" stopColor={theme.logoStart} />
-        <Stop offset=".42" stopColor={theme.logoMiddle} />
+        <Stop offset={0.42} stopColor={theme.logoMiddle} />
         <Stop offset="1" stopColor={theme.logoEnd} />
       </LinearGradient>
     </Defs>

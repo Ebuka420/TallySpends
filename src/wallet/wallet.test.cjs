@@ -53,6 +53,21 @@ test('bank 202 stays pending and status checks never POST again', async () => {
   const done = await submitPayment('id:1', pending, async (path, init) => { assert.equal(path, '/api/wallet/transfer/bank-test-key'); assert.equal(init, undefined); return { status: 200, data: completed }; }, true);
   assert.equal(done.state, 'Completed');
 });
+test('P2P 202 stays pending and status checks use the transfer status route', async () => {
+  const p = await preparePayment('id:p2p-pending', draft, 'p2p-status-key');
+  const pending = await submitPayment('id:p2p-pending', p, async (path, init) => {
+    assert.equal(path, '/api/wallet/send');
+    assert.equal(init.method, 'POST');
+    return { status: 202, data: { reference: 'p2p-status-key', status: 'Pending', recipientName: null } };
+  });
+  assert.equal(pending.state, 'Pending');
+  const done = await submitPayment('id:p2p-pending', pending, async (path, init) => {
+    assert.equal(path, '/api/wallet/transfer/p2p-status-key');
+    assert.equal(init, undefined);
+    return { status: 200, data: completed };
+  }, true);
+  assert.equal(done.state, 'Completed');
+});
 test('failed bank transfer and insufficient funds are terminal without claiming success', async () => {
   let p = await preparePayment('id:1', bank, 'bank-test-key');
   assert.equal((await submitPayment('id:1', p, async () => ({ status: 502, data: { ...completed, status: 'Failed' } }))).state, 'Failed');
@@ -72,9 +87,46 @@ test('accounts and unresolved payment records are isolated', async () => {
   const p = await preparePayment('id:2', bank, 'second-owner-key'); assert.equal(p.key, 'second-owner-key');
   assert.equal((await loadPayment('id:1')).key, 'first-owner-key');
 });
-test('virtual account 404 is empty; creation is explicit and malformed payment responses remain uncertain', async () => {
-  assert.equal(await walletApi.account(async () => ({ status: 404, data: null })), null);
-  assert.equal((await walletApi.account(async (_, init) => { assert.equal(init.method, 'POST'); return { status: 200, data: { accountNumber: '0123456789', accountName: 'Example User', bankName: 'Sandbox Bank', status: 'ACTIVE' } }; }, true)).accountNumber, '0123456789');
+test('wallet account 404 is empty; GET /api/wallet/account decodes correctly', async () => {
+  assert.equal(await walletApi.account(async (path) => { assert.equal(path, '/api/wallet/account'); return { status: 404, data: null }; }), null);
+  assert.equal((await walletApi.account(async (path) => { assert.equal(path, '/api/wallet/account'); return { status: 200, data: { accountNumber: '0123456789', accountName: 'Example User', bankName: 'Sandbox Bank', status: 'ACTIVE' } }; })).accountNumber, '0123456789');
+  await assert.rejects(walletApi.account(async () => ({ status: 200, data: { accountNumber: '0123456789' } })), /could not be verified/i);
   const p = await preparePayment('id:1', draft, 'test-key-1');
   assert.equal((await submitPayment('id:1', p, async () => ({ status: 200, data: { ...completed, amountKobo: 1 } }))).state, 'unknown');
+});
+test('machine-readable error codes (400, 403, 422, 502, 503) are handled correctly', async () => {
+  // 400 insufficient_funds
+  let p = await preparePayment('id:10', bank, 'err-key-1');
+  let res = await submitPayment('id:10', p, async () => ({ status: 400, data: { code: 'insufficient_funds', message: 'Insufficient balance.' } }));
+  assert.equal(res.state, 'Rejected');
+  assert.match(res.error, /insufficient/i);
+
+  // 403 wallet_not_ready
+  p = await preparePayment('id:11', bank, 'err-key-2');
+  res = await submitPayment('id:11', p, async () => ({ status: 403, data: { code: 'wallet_not_ready' } }));
+  assert.equal(res.state, 'Rejected');
+  assert.match(res.error, /not ready/i);
+
+  // 422 recipient_not_verified
+  p = await preparePayment('id:12', bank, 'err-key-3');
+  res = await submitPayment('id:12', p, async () => ({ status: 422, data: { code: 'recipient_not_verified' } }));
+  assert.equal(res.state, 'Rejected');
+  assert.match(res.error, /verified/i);
+
+  // 502 failed
+  p = await preparePayment('id:13', bank, 'err-key-4');
+  res = await submitPayment('id:13', p, async () => ({ status: 502, data: { code: 'failed', message: 'Transfer failed.' } }));
+  assert.equal(res.state, 'Failed');
+
+  // 503 unavailable preserves idempotency key under unknown state for safe retry
+  p = await preparePayment('id:14', bank, 'err-key-5');
+  res = await submitPayment('id:14', p, async () => ({ status: 503, data: { code: 'unavailable' } }));
+  assert.equal(res.state, 'unknown');
+  assert.equal(res.key, 'err-key-5');
+
+  // 202 on user send
+  p = await preparePayment('id:15', draft, 'p2p-202-key');
+  res = await submitPayment('id:15', p, async () => ({ status: 202, data: { reference: 'p2p-202-key', status: 'Pending', recipientName: null } }));
+  assert.equal(res.state, 'Pending');
+  assert.equal(res.key, 'p2p-202-key');
 });

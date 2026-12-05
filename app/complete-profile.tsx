@@ -6,8 +6,15 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useAppStore } from "../src/store";
 import { getProfileSnapshot, loadAccountProfile } from "../src/profile/repository";
 import { addressRequest, emptyAddress, type ProfileAddress } from "../src/profile/address";
+import { KycVerification } from "../components/WalletKycScreen";
+import { useApi } from "../src/useApi";
 
 export default function CompleteProfileScreen() {
+  const { owner } = useApi();
+  return <CompleteProfileContent key={owner ?? "signed-out"} />;
+}
+
+function CompleteProfileContent() {
   const { theme, profileAddressDetails, setProfileAddress, profileLoading, profileSaving, profileError } = useAppStore();
   const router = useRouter();
   const owner = getProfileSnapshot().scope;
@@ -47,13 +54,7 @@ export default function CompleteProfileScreen() {
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 36 }}>
         {profileError && <View style={panel}><Text accessibilityLiveRegion="polite" style={{ color: theme.textSecondary }}>{profileError}</Text>
           <Pressable accessibilityRole="button" disabled={profileLoading} onPress={() => void loadAccountProfile(true)}><Text style={{ color: theme.accent, fontWeight: "700" }}>Retry profile</Text></Pressable></View>}
-        {([['National Identification Number (NIN)', 'Identity verification is coming soon. NIN entry is not available yet.'],
-          ['Bank Verification Number (BVN)', 'BVN verification is coming soon. You do not need to enter your BVN yet.']] as const).map(([title, detail]) => <View key={title} style={panel}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}><Ionicons name="shield-checkmark-outline" size={22} color={theme.accent} />
-            <Text style={{ color: theme.textPrimary, flex: 1, fontSize: 15, fontWeight: "700" }}>{title}</Text></View>
-          <Text style={{ color: theme.textSecondary, fontSize: 13, lineHeight: 19 }}>{detail}</Text>
-          <Text style={{ color: theme.accent, fontSize: 12, fontWeight: "700" }}>Coming soon</Text>
-        </View>)}
+        <KycVerification />
         <View style={panel}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}><Ionicons name="home-outline" size={22} color={theme.accent} />
             <Text style={{ color: theme.textPrimary, fontSize: 15, fontWeight: "700" }}>Residential address</Text></View>

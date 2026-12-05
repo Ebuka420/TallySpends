@@ -1,1 +1,1 @@
-﻿export { BudgetListScreen as default } from '../components/BackendBudgetScreens';
+export { BucketListScreen as default } from '../components/BucketScreens';

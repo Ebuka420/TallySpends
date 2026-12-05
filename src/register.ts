@@ -1,5 +1,15 @@
 import { API_URL } from "./api";
 
+export type AuthenticatedSession = {
+  accessToken: string;
+  refreshToken?: string;
+  userId?: number | string;
+  fullName?: string;
+  email?: string;
+  tallyTag?: string;
+  phoneNumber?: string;
+};
+
 const signupFieldLabels: Record<string, string> = {
   fullname: "full name",
   email: "email",
@@ -8,10 +18,8 @@ const signupFieldLabels: Record<string, string> = {
   phonenumber: "phone number",
 };
 
-function signupValidationMessage(data: unknown): string | undefined {
-  if (!data || typeof data !== "object" || !("errors" in data) || !data.errors || typeof data.errors !== "object") {
-    return undefined;
-  }
+function validationMessage(data: unknown): string | undefined {
+  if (!data || typeof data !== "object" || !("errors" in data) || !data.errors || typeof data.errors !== "object") return undefined;
   const issues = Object.entries(data.errors as Record<string, unknown>)
     .flatMap(([field, messages]) => {
       const label = signupFieldLabels[field.replace(/[^a-z]/gi, "").toLowerCase()];
@@ -26,62 +34,72 @@ function signupValidationMessage(data: unknown): string | undefined {
   return issues.length ? `Please correct: ${issues.join("; ")}.` : undefined;
 }
 
-export async function recoverLocalSession(identifier: string, password: string, users: unknown, send: typeof fetch = fetch) {
-  const user = Array.isArray(users) ? users.find((entry: any) =>
-    entry.password === password &&
-    (entry.email?.toLowerCase() === identifier ||
-      (entry.tallyTag || entry.username || "").replace(/^@+/, "").toLowerCase() === identifier)
-  ) : undefined;
-  if (!user?.email || !user?.fullName || !(user.tallyTag || user.username)) return null;
-  const signup = {
-    fullName: user.fullName,
-    email: user.email,
-    tallyTag: (user.tallyTag || user.username).replace(/^@+/, ""),
-    phoneNumber: user.phoneNumber || "",
-    password,
+function readSession(data: unknown): AuthenticatedSession | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const value = data as Record<string, unknown>;
+  const accessToken = value.accessToken || value.token;
+  if (typeof accessToken !== "string" || !accessToken.trim()) return null;
+  return {
+    accessToken,
+    ...(typeof value.refreshToken === "string" ? { refreshToken: value.refreshToken } : {}),
+    ...(typeof value.userId === "number" || typeof value.userId === "string" ? { userId: value.userId } : {}),
+    ...(typeof value.fullName === "string" ? { fullName: value.fullName } : {}),
+    ...(typeof value.email === "string" ? { email: value.email } : {}),
+    ...(typeof value.tallyTag === "string" ? { tallyTag: value.tallyTag } : {}),
+    ...(typeof value.phoneNumber === "string" ? { phoneNumber: value.phoneNumber } : {}),
   };
-  const session = await registerSession(signup, send);
-  const { password: _, ...profile } = signup;
-  return { ...profile, ...session };
 }
 
-export async function registerSession(
-  signup: { fullName: string; email: string; password: string; tallyTag: string; phoneNumber: string },
-  send: typeof fetch = fetch,
-) {
+async function postAuth(path: "/api/auth/login" | "/api/auth/register", body: object, send: typeof fetch): Promise<unknown> {
+  if (!API_URL.startsWith("https://")) throw new Error("Secure authentication is unavailable.");
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
-  const post = async (path: string, body: object) => {
+  try {
     const response = await send(`${API_URL}${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify(body),
       signal: controller.signal,
+      redirect: "error",
+      cache: "no-store",
     });
-    const data = await response.json().catch(() => ({}));
-    // Recover if registration succeeded before an earlier login lost connection.
-    if (path === "/api/auth/register" && response.status === 409) return {};
-    if (!response.ok) throw new Error(
-      signupValidationMessage(data) || data?.message || data?.title || "Unable to finish account setup. Please try again.",
-    );
-    return data;
-  };
-  try {
-    const registered = await post("/api/auth/register", signup);
-    // Some registration responses only confirm creation; obtain a session separately.
-    const session = registered?.accessToken || registered?.token
-      ? registered
-      : await post("/api/auth/login", { emailOrTallyTag: signup.email, password: signup.password });
-    const accessToken = session?.accessToken || session?.token;
-    if (typeof accessToken !== "string" || !accessToken.trim()) {
-      throw new Error("Account setup did not return a session. Please sign in to continue.");
+    const data = await response.json().catch(() => null);
+    if (!response.ok) {
+      if (path === "/api/auth/register" && response.status === 409) {
+        throw new Error("An account with this email or TallyTag already exists. Log in instead.");
+      }
+      const message = validationMessage(data) ||
+        (data && typeof data === "object" && "message" in data && typeof data.message === "string" ? data.message : "") ||
+        (data && typeof data === "object" && "title" in data && typeof data.title === "string" ? data.title : "");
+      if (response.status === 429) throw new Error("Too many attempts. Please wait before trying again.");
+      if (path === "/api/auth/login" && [400, 401].includes(response.status)) {
+        throw new Error(message || "Email or TallyTag or password is incorrect.");
+      }
+      throw new Error(message || (path === "/api/auth/register" ? "Unable to create your account. Please try again." : "Authentication failed. Please try again."));
     }
-    return { accessToken, refreshToken: session.refreshToken as string | undefined, userId: session.userId as number | undefined };
+    return data;
   } catch (error) {
-    if (controller.signal.aborted) throw new Error("Account setup timed out. Check your connection and try again.");
-    if (error instanceof TypeError) throw new Error("Couldn't connect to account setup. Check your connection and try again.");
+    if (controller.signal.aborted) throw new Error(path === "/api/auth/register" ? "Account creation timed out. Check your connection and try again." : "Sign-in timed out. Check your connection and try again.");
+    if (error instanceof TypeError) throw new Error(path === "/api/auth/register" ? "Couldn't connect to account setup. Check your connection and try again." : "Couldn't connect to sign in. Check your connection and try again.");
     throw error;
   } finally {
     clearTimeout(timeout);
   }
+}
+
+export async function loginSession(identifier: string, password: string, send: typeof fetch = fetch): Promise<AuthenticatedSession> {
+  const data = await postAuth("/api/auth/login", { emailOrTallyTag: identifier, password }, send);
+  const session = readSession(data);
+  if (!session) throw new Error("The server did not return an access token. Please try signing in again.");
+  return session;
+}
+
+export async function registerSession(
+  signup: { fullName: string; email: string; password: string; tallyTag: string; phoneNumber: string },
+  send: typeof fetch = fetch,
+): Promise<AuthenticatedSession> {
+  const registered = await postAuth("/api/auth/register", signup, send);
+  const immediateSession = readSession(registered);
+  if (immediateSession) return immediateSession;
+  return loginSession(signup.email, signup.password, send);
 }

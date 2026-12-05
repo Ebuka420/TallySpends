@@ -5,7 +5,7 @@ require.extensions['.ts'] = (module, filename) => module._compile(ts.transpileMo
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
 }).outputText, filename);
 const { dashboardBankAccounts, dashboardActivity, dashboardInsightCards } = require('./dashboard.ts');
-const { retainedSelection, OVERVIEW_ID } = require('./carousel.ts');
+const { retainedSelection, OVERVIEW_ID, WALLET_SELECTION_KEY, bankSelectionKey } = require('./carousel.ts');
 const now = new Date('2026-11-15T14:00:00Z');
 const zenith = { id: '12', bankName: 'Zenith Bank', status: 'Linked', currency: 'NGN', availableBalance: 1000 };
 const wallet = [
@@ -14,18 +14,24 @@ const wallet = [
   { id: '3', amount: -100, entryType: 'Debit', status: 'Pending', source: 'Transfer', description: 'Pending test', createdAt: '2026-11-15T13:05:00Z' },
   { id: '4', amount: -200, entryType: 'Debit', status: 'Reversed', source: 'Transfer', description: 'Returned test', createdAt: '2026-11-15T13:06:00Z' },
 ];
-test('only explicitly Linked backend accounts produce bank cards', () => {
-  const cards = dashboardBankAccounts([zenith, { id: '13', bankName: 'GTBank', status: 'Disconnected' }, { id: '14', bankName: 'PalmPay' }]);
-  assert.deepEqual(cards, [zenith]);
-  assert.equal(retainedSelection('13', cards), OVERVIEW_ID);
-  assert.equal(retainedSelection('12', cards), '12');
+test('Home keeps linked and disconnected backend accounts visible without stale balances', () => {
+  const disconnected = { id: '13', bankName: 'GTBank', status: 'Disconnected', availableBalance: 999, transactions: wallet };
+  const cards = dashboardBankAccounts([zenith, disconnected, { id: '14', bankName: 'PalmPay' }]);
+  assert.deepEqual(cards.map(card => card.id), ['12', '13']);
+  assert.equal(cards[1].status, 'Disconnected');
+  assert.equal(cards[1].availableBalance, undefined);
+  assert.equal(cards[1].transactions, undefined);
+  assert.equal(disconnected.availableBalance, 999, 'Filtering must not mutate fetched data');
+  assert.equal(retainedSelection(bankSelectionKey('13'), cards), bankSelectionKey('13'));
+  assert.equal(retainedSelection(bankSelectionKey('14'), cards), WALLET_SELECTION_KEY);
+  assert.equal(retainedSelection(bankSelectionKey('12'), cards), bankSelectionKey('12'));
   assert.deepEqual(dashboardBankAccounts([]), []);
 });
 test('a bank with missing activity never inherits wallet transactions or example insights', () => {
   const data = dashboardActivity(zenith, wallet, true);
   assert.equal(data.available, false); assert.deepEqual(data.records, []);
   const cards = dashboardInsightCards(data, now);
-  assert.equal(cards.length, 1); assert.match(cards[0].text, /Zenith Bank.*unavailable/);
+  assert.equal(cards.length, 0);
   assert.doesNotMatch(JSON.stringify(cards), /5,000|18%|96 away|Test deposit/);
 });
 test('switching between two verified banks keeps their records and stats separate', () => {
@@ -49,11 +55,16 @@ test('wallet cards use wallet ledger only; pending/reversed entries remain visib
 });
 test('confirmed empty activity is distinct from missing data and bank currencies are retained', () => {
   const empty = dashboardActivity({ ...zenith, transactions: [] }, wallet, true);
-  assert.equal(empty.available, true); assert.equal(dashboardInsightCards(empty, now)[0].id, "no-activity");
+  assert.equal(empty.available, true); assert.deepEqual(dashboardInsightCards(empty, now), []);
   const disconnected = dashboardActivity({ ...zenith, status: 'Disconnected', transactions: [] }, wallet, true);
   assert.equal(disconnected.available, false);
   assert.equal(dashboardActivity({ ...zenith, currency: 'USD', transactions: [] }, wallet, true).currency, 'USD');
 });
 test('different backend account IDs are not silently merged just because the bank name is the same', () => {
   assert.equal(dashboardBankAccounts([zenith, { ...zenith, id: '99' }]).length, 2);
+});
+test('duplicate backend records for the same linked account produce one logical carousel account', () => {
+  const duplicate = { ...zenith, availableBalance: 2000 };
+  assert.deepEqual(dashboardBankAccounts([zenith, duplicate]), [zenith]);
+  assert.equal(retainedSelection(bankSelectionKey('12'), dashboardBankAccounts([zenith, duplicate])), bankSelectionKey('12'));
 });

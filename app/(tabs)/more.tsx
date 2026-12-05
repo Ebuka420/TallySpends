@@ -1,10 +1,10 @@
+import { SafeAreaView } from "react-native-safe-area-context";
 import { useThemeTokens } from "../../src/ThemeExperience";
 import { Ionicons } from "@expo/vector-icons";
 import { Stack, useRouter } from "expo-router";
 import React from "react";
 import {
   Image,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -115,7 +115,7 @@ export default function MoreScreen() {
             {profileImage ? (
               <Image
                 source={{ uri: profileImage }}
-                style={{ width: 56, height: 56, borderRadius: 28 }}
+                style={{ width: 40, height: 40, borderRadius: 20 }}
               />
             ) : (
               <Ionicons name="person" size={28} color={theme.textSecondary} />
@@ -123,6 +123,7 @@ export default function MoreScreen() {
           </View>
 
           <Text
+            numberOfLines={1}
             style={[
               styles.profileNameText,
               {
@@ -228,12 +229,14 @@ const getStyles = (theme: import("../../src/theme").ThemePalette) => StyleSheet.
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 24,
+    paddingHorizontal: 16,
     paddingTop: 16,
     paddingBottom: 24,
   },
 
   profileInfoRow: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
   },
@@ -247,9 +250,10 @@ const getStyles = (theme: import("../../src/theme").ThemePalette) => StyleSheet.
   },
 
   profileNameText: {
+    flexShrink: 1,
     fontSize: 20,
     fontWeight: "700",
-    marginLeft: 16,
+    marginLeft: 10,
   },
 
   settingsIconButton: {

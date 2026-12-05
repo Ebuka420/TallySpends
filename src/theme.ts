@@ -86,7 +86,7 @@ function build(id: ThemeId, mode: ThemeMode): ThemePalette {
     gradients: { brand: [logoStart, logoMiddle, logoEnd], atmosphere: [neutral.surfaceSoft, neutral.background] },
     chart: [accent, accentSecondary, dark ? "#9ABAC7" : "#52768B", dark ? "#D9C499" : "#987138", dark ? "#D0AAD1" : "#8C598E"],
     shadow: "#000000",
-    hero: colors.aurora[mode][9], heroEnd: colors.aurora[mode][10],
+    hero: colors[id][mode][9], heroEnd: colors[id][mode][10],
   };
 }
 export const THEME_PALETTES = Object.fromEntries(THEME_IDS.map(id => [id, { light: build(id, "light"), dark: build(id, "dark") }])) as Record<ThemeId, Record<ThemeMode, ThemePalette>>;
@@ -94,8 +94,6 @@ export const LIGHT_COLORS = THEME_PALETTES.aurora.light;
 export const DARK_COLORS = THEME_PALETTES.aurora.dark;
 export const APP_COLORS = LIGHT_COLORS;
 export const getThemePalette = (id: ThemeId = "aurora", mode: ThemeMode = "light"): ThemePalette => (THEME_PALETTES[id] ?? THEME_PALETTES.aurora)[mode] ?? LIGHT_COLORS;
-/** Dashboard cards keep their established design regardless of accent selection. */
-export const getDashboardPalette = (mode: ThemeMode): ThemePalette => THEME_PALETTES.aurora[mode];
 export type LegacyTheme = ThemePalette & { card: string; text: string; secondaryText: string };
 export const getTheme = (id: ThemeId = "aurora", mode: ThemeMode = "light"): LegacyTheme => {
   const p = getThemePalette(id, mode); return { ...p, card: p.surface, text: p.textPrimary, secondaryText: p.textSecondary };

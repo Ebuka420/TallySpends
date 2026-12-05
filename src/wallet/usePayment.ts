@@ -42,7 +42,16 @@ export function useWalletPayment(onSettled: () => Promise<void>) {
       const result = await api.run(request => submitPayment(scope, saved, request, checkOnly));
       if (currentOwner()) {
         setPayment(result);
-        if (!paymentUnresolved(result) || result.state === "Pending" && saved.state !== "Pending") await onSettled();
+        if (!paymentUnresolved(result) || result.state === "Pending" && saved.state !== "Pending") {
+          try {
+            await onSettled();
+          } catch (refreshError) {
+            if (currentOwner()) {
+              const reason = refreshError instanceof Error ? ` ${refreshError.message}` : "";
+              setError(`Payment status is ${result.state.toLowerCase()}, but account history could not be refreshed.${reason}`);
+            }
+          }
+        }
       }
     } catch (e) {
       if (currentOwner()) {

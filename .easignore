@@ -1,0 +1,52 @@
+# Copied from .gitignore; EAS uses this file instead of .gitignore.
+
+# dependencies
+node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+*.pem
+
+# local env files
+.env*.local
+.env.staging.test.local
+
+# typescript
+*.tsbuildinfo
+
+app-example
+
+# generated native folders
+/ios
+/android
+
+.env*
+*.backup.json
+.git
+/scripts/staging-integration.cjs
+/scripts/check-release.cjs
+**/*service-account*.json
+**/*firebase-adminsdk*.json

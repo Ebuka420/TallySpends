@@ -60,10 +60,10 @@ test("SMS eligibility and import send only approved bank alerts and decode the e
   for (const denied of [{ platform: "ios" }, { nativeInboxAvailable: false }, { consentAccepted: false }, { allowedSenders: [] }]) assert.deepEqual(eligibleBankAlerts([alert], { ...access, ...denied }), []);
   for (const body of ["OTP 123456 Debit NGN100", "Your password Debit NGN100", "Hello there", "Debit alert without an amount"]) assert.deepEqual(eligibleBankAlerts([{ ...alert, body }], access), []);
   let call;
-  const result = await importEligibleBankAlerts(async (path, init) => { call = { path, init }; return smsResponse; }, [alert, alert], access);
-  assert.equal(result.submitted, 2);
+  const result = await importEligibleBankAlerts(async (path, init) => { call = { path, init }; return smsResponse; }, [alert, alert, alert, alert], access);
+  assert.equal(result.submitted, 4);
   assert.deepEqual(result.response, smsResponse);
-  assert.deepEqual(call, { path: "/api/sms/import", init: { method: "POST", body: JSON.stringify({ messages: [alert, alert] }) } });
+  assert.deepEqual(call, { path: "/api/sms/import", init: { method: "POST", body: JSON.stringify({ messages: [alert, alert, alert, alert] }) } });
   await assert.rejects(importEligibleBankAlerts(async () => ({ ...smsResponse, results: [] }), [alert], access), /did not match/);
 });
 
@@ -154,4 +154,10 @@ test("a forced post-import refresh waits for older feed requests and reads the b
   assert.equal(calls, 2);
   assert.deepEqual(getTransactionFeedSnapshot().transactions.map(tx => tx.id), ["income-2"]);
   clearTransactionFeed();
+});
+test("SMS import keeps messages queued when result coverage is incomplete or repeated", async () => {
+  const response = { imported: 2, duplicates: 0, ignored: 0, unparsed: 0, results: [{ index: 0, status: 'Imported', transactionId: 1, parsed: null }, { index: 0, status: 'Imported', transactionId: 2, parsed: null }] };
+  await assert.rejects(importEligibleBankAlerts(async () => response, [alert, alert], access), /exactly once/);
+  const incomplete = { imported: 1, duplicates: 0, ignored: 0, unparsed: 0, results: response.results.slice(0,1) };
+  await assert.rejects(importEligibleBankAlerts(async () => incomplete, [alert, alert], access), /exactly once/);
 });

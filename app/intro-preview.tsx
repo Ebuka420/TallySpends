@@ -1,5 +1,6 @@
-import OnboardingScreen from "../components/onboarding/OnboardingScreen";
+import { Redirect } from "expo-router";
 
+// Retired replay deep links return to Settings without showing onboarding again.
 export default function IntroPreviewScreen() {
-  return <OnboardingScreen preview />;
+  return <Redirect href="/settings" />;
 }

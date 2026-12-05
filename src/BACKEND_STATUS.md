@@ -6,6 +6,14 @@ This section supersedes the historical notes below. The public production
 Swagger was retrieved on 19 November 2026. The separately managed backend
 source and an authenticated test session are not available in this workspace.
 
+- Automated email follow-up: existing forgot/reset-password endpoints are wired
+  through sign-in, PIN recovery and Password Settings, with persisted resend
+  cooldowns and server retry handling. Login/signup remain unchanged apart from
+  removing authentication debug logs. Verification and email-preference contracts
+  remain unconfirmed. See [the email audit](security/EMAIL_INTEGRATION.md).
+  Typechecking and 42 targeted tests passed; live Swagger was unreachable during
+  this follow-up, and Resend delivery has not been tested.
+
 - Analytics now uses `GET /api/analytics` and explicit
   `POST /api/analytics/refresh` with the selected period/date. Totals, categories,
   trends, heatmap and exports come from the same validated response. Missing or
@@ -191,3 +199,17 @@ Checks: completion submission tests cover immediate busy feedback, duplicate
 presses, awaiting backend completion, no navigation on errors, and retry. Physical
 Expo Go interaction still needs verification; no device was available to reproduce
 the exact original tap failure.
+
+
+## Dashboard and new endpoint audit - 20 November 2026
+
+- Home uses the account-scoped personal transaction feed (sandbox BankSync rows excluded), backend wallet activity for selected-wallet insights, and the account-scoped notification inbox. No production render uses the old Local demo overview label. Notifications are received pushes/manual-entry events saved locally, not a server inbox count.
+- Budget previously displayed GET /api/wallet/balance as its headline. It now displays the confirmed monthly budget remaining amount from /api/budgets/current/status, with the planned amount separately. This does not invent a zero wallet balance or describe sandbox wallet funds as available to plan.
+- Empty savings, Ajo, budget and insight carousels are hidden. Cards retain consistent 91%-viewport sizing for one or multiple bank cards. Bank artwork/palettes are restored; TallySpends uses BrandMark. Unknown artwork has no generic replacement.
+- Analytics distinguishes no recorded income/spending, equal income/spending and a positive or negative net.
+- Expo's native floating tools button is hidden when its development module exists. Release builds do not include the development menu UI.
+- Forgot password uses POST /api/auth/forgot-password and /api/auth/reset-password with email, code and newPassword. Forgot app PIN still verifies the same account through POST /api/auth/login and stores the new device PIN securely. A new server-PIN endpoint has not been confirmed.
+- Login HTTP 429 now shows Too many failed attempts. Shared refresh requests are deduplicated, reject invalid sessions, honor 429 Retry-After, and protected clients expire sessions after a rejected refreshed token.
+- Unlink UI confirms before DELETE /api/bank-accounts/{id}, accepts only confirmed 200/204, removes the confirmed account locally and refreshes linked accounts. Route supplied by the user; live execution not tested.
+- Delete-account and chat attachment endpoints/request formats remain unconfirmed. Attachment sending remains blocked rather than pretending a file was delivered through the existing text-only /api/chat contract.
+- Mono native integration invokes the installed provider's init function. End-to-end opening/linking remains unverified: no connected device, and the configured API hostname failed DNS resolution during this audit. Production Mono key/domain configuration still requires backend coordination.

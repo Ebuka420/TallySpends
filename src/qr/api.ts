@@ -1,5 +1,5 @@
 import { API_URL } from "../api";
-import { refreshSession, sessionHasExpired, SessionExpiredError } from "../session";
+import { refreshSession, expireSession, sessionHasExpired, SessionExpiredError } from "../session";
 import { normalizePaymentId, parseIdentity, parseRecipient, validPaymentId } from "./model";
 export type QrSession = { token: string | null; refreshToken: string | null; saveTokens: (token: string, refresh: string) => Promise<void> };
 export type QrRequest = (path: string) => Promise<unknown>;
@@ -23,6 +23,7 @@ export function createQrRequest(session: QrSession, signal: AbortSignal, send: t
     let response;
     try { response = await request(); if (response.status === 401 && await refresh()) response = await request(); }
     catch { throw new Error("Couldn't connect to QR services. Check your connection and try again."); }
+    if (response.status === 401) { await expireSession(); throw new SessionExpiredError(); }
     if (!response.ok) throw new Error(response.status === 401 ? "Your session has expired. Sign in again."
       : response.status === 404 ? "No user was found with those details. Check the TallyTag or payment ID."
       : response.status === 503 ? "Recipient lookup is temporarily unavailable. Please try again later."

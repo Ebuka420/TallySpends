@@ -8,8 +8,10 @@ import { useAppStore } from "../src/store";
 import { useWallet } from "../src/wallet/hooks";
 import { useWalletPayment } from "../src/wallet/usePayment";
 import { amountKobo, walletApi, type BankItem } from "../src/wallet/api";
+import { useAccountName } from "../src/wallet/useAccountName";
 import { paymentUnresolved } from "../src/wallet/payments";
 import type { ThemePalette } from "../src/theme";
+import SandboxNotice from "./SandboxNotice";
 
 export const walletMoney = (naira: number) =>
   "₦" + naira.toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -134,22 +136,6 @@ export function WalletScreen({ mode = "overview" }: { mode?: "overview" | "depos
   const { theme } = useAppStore();
   const router = useRouter();
   const wallet = useWallet();
-  const [creating, setCreating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const create = async () => {
-    if (creating) return;
-    setCreating(true);
-    setError(null);
-    try {
-      await wallet.api.run((request) => walletApi.account(request, true));
-      await wallet.reload();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't create the account.");
-    } finally {
-      setCreating(false);
-    }
-  };
 
   return (
     <BudgetFrame
@@ -162,67 +148,113 @@ export function WalletScreen({ mode = "overview" }: { mode?: "overview" | "depos
       }
       theme={theme}
     >
-      <BudgetCopy theme={theme}>Sandbox · Test money only</BudgetCopy>
-      <BudgetCard theme={theme}>
-        <BudgetCopy theme={theme}>Available wallet balance</BudgetCopy>
-        <Text style={{ color: theme.textPrimary, fontSize: 32, fontWeight: "700" }}>
+      <View style={{ padding: 22, borderRadius: 24, backgroundColor: theme.hero, gap: 22 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+          <Text style={{ color: theme.heroMuted, fontSize: 13 }}>Available balance</Text>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Refresh wallet" disabled={wallet.loading}
+            onPress={() => void wallet.reload().catch(() => {})}
+            style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 22, backgroundColor: theme.heroEnd }}>
+            {wallet.loading ? <ActivityIndicator color={theme.onHero} /> : <Ionicons name="refresh-outline" size={20} color={theme.onHero} />}
+          </TouchableOpacity>
+        </View>
+        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={.5} style={{ color: theme.onHero, fontSize: 34, fontWeight: "700", marginBottom: 4 }}>
           {wallet.balance ? walletMoney(wallet.balance.balanceKobo / 100) : "—"}
         </Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <Ionicons name="flask-outline" size={14} color={theme.heroMuted} />
+          <Text style={{ color: theme.heroMuted, fontSize: 12 }}>Sandbox wallet</Text>
+        </View>
+      </View>
         {wallet.error && <BudgetCopy theme={theme} error>{wallet.error}</BudgetCopy>}
-        <BudgetButton
-          title={wallet.loading ? "Refreshing…" : "Refresh wallet"}
-          disabled={wallet.loading}
-          theme={theme}
-          onPress={() => void wallet.reload().catch(() => {})}
-        />
-      </BudgetCard>
+      <SandboxNotice theme={theme} />
+
       {mode === "overview" && (
         <>
-          <BudgetButton title="Fund wallet" theme={theme} onPress={() => router.push("/deposit")} />
-          <BudgetButton title="Pay a TallySpend user" theme={theme} onPress={() => router.push("/transfer")} />
-          <BudgetButton title="Send to a bank account" theme={theme} onPress={() => router.push("/withdraw")} />
-          <BudgetButton title="View wallet history" theme={theme} onPress={() => router.push("/wallet-history")} />
+          {!wallet.account && !wallet.loading && (
+            <BudgetCard theme={theme}>
+              <Text style={{ color: theme.textPrimary, fontSize: 20, fontWeight: "700" }}>Set up your wallet</Text>
+              <BudgetCopy theme={theme}>Complete verification to receive your dedicated account details and use wallet payments.</BudgetCopy>
+              <BudgetButton title="Complete verification" theme={theme} onPress={() => router.push("/wallet-verification" as never)} />
+            </BudgetCard>
+          )}
+          {wallet.account && (
+            <BudgetCard theme={theme}>
+              <BudgetCopy theme={theme}>Dedicated account number</BudgetCopy>
+              <Text selectable style={{ color: theme.textPrimary, fontSize: 24, fontWeight: "700", letterSpacing: 1 }}>
+                {wallet.account.accountNumber}
+              </Text>
+              <BudgetCopy theme={theme}>
+                {wallet.account.bankName} · {wallet.account.accountName}
+              </BudgetCopy>
+              <BudgetButton
+                title="Copy account number"
+                theme={theme}
+                secondary
+                onPress={() => {
+                  void Clipboard.setStringAsync(wallet.account!.accountNumber)
+                    .then(() => Alert.alert("Copied", "Account number copied to clipboard."))
+                    .catch(() => Alert.alert("Couldn't copy", "Select the account number to copy it."));
+                }}
+              />
+            </BudgetCard>
+          )}
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+            {([
+              ["add-outline", "Fund wallet", "/deposit"],
+              ["person-outline", "Pay a user", "/transfer"],
+              ["swap-horizontal-outline", "Send to bank", "/withdraw"],
+              ["time-outline", "History", "/wallet-history"],
+            ] as const).map(([icon, label, route]) => <TouchableOpacity key={route} accessibilityRole="button"
+              onPress={() => router.push(route)} style={{ flexGrow: 1, flexBasis: "45%", minHeight: 96, padding: 16, gap: 12, borderRadius: 18, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface }}>
+              <Ionicons name={icon} size={23} color={theme.accent} />
+              <Text style={{ color: theme.textPrimary, fontSize: 13, fontWeight: "600" }}>{label}</Text>
+            </TouchableOpacity>)}
+          </View>
         </>
       )}
+
       {mode === "deposit" && (
         <BudgetCard theme={theme}>
           {wallet.account ? (
             <>
-              <Text selectable style={{ color: theme.textPrimary, fontSize: 28, fontWeight: "700" }}>
+              <BudgetCopy theme={theme}>Transfer funds directly to your dedicated account number:</BudgetCopy>
+              <Text selectable style={{ color: theme.textPrimary, fontSize: 32, fontWeight: "800", letterSpacing: 1.5, marginVertical: 8 }}>
                 {wallet.account.accountNumber}
               </Text>
-              <BudgetCopy theme={theme}>
-                {wallet.account.accountName}
-                {"\n"}
-                {wallet.account.bankName}
-                {"\n"}
-                {wallet.account.status}
-              </BudgetCopy>
+              <View style={{ gap: 4, marginVertical: 8 }}>
+                <Text style={{ color: theme.textPrimary, fontSize: 14, fontWeight: "600" }}>
+                  Bank: <Text style={{ color: theme.accent, fontWeight: "700" }}>{wallet.account.bankName}</Text>
+                </Text>
+                <Text style={{ color: theme.textPrimary, fontSize: 14, fontWeight: "600" }}>
+                  Account name: <Text style={{ color: theme.textSecondary }}>{wallet.account.accountName}</Text>
+                </Text>
+              </View>
               <BudgetButton
                 title="Copy account number"
                 theme={theme}
                 onPress={() => {
                   void Clipboard.setStringAsync(wallet.account!.accountNumber)
-                    .then(() => Alert.alert("Copied", "Account number copied."))
+                    .then(() => Alert.alert("Copied", "Account number copied to clipboard."))
                     .catch(() => Alert.alert("Couldn't copy", "Select the account number to copy it."));
                 }}
               />
               <BudgetCopy theme={theme}>
-                Use sandbox test funding only. Deposits normally appear within a minute; refresh to see your updated balance.
+                Transfer to this account from any Nigerian banking app. Your TallySpends wallet will be credited automatically.
               </BudgetCopy>
             </>
           ) : (
             <>
-              <BudgetCopy theme={theme}>Create your sandbox account number to receive test deposits.</BudgetCopy>
+              <BudgetCopy theme={theme}>
+                {wallet.loading ? "Loading your dedicated account details…" : "Complete wallet verification to receive your dedicated account number."}
+              </BudgetCopy>
               <BudgetButton
-                title={creating ? "Creating…" : "Create account number"}
+                title={wallet.loading ? "Checking…" : "Complete verification"}
                 theme={theme}
-                disabled={creating || wallet.loading || !!wallet.error}
-                onPress={() => void create()}
+                disabled={wallet.loading}
+                onPress={() => router.push("/wallet-verification" as never)}
               />
             </>
           )}
-          {error && <BudgetCopy theme={theme} error>{error}</BudgetCopy>}
         </BudgetCard>
       )}
       {mode === "history" && (
@@ -273,8 +305,9 @@ export function BankTransferScreen() {
   const [review, setReview] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [resolving, setResolving] = useState(false);
-  const [resolvedName, setResolvedName] = useState<string | null>(null);
+  const accountLookup = useAccountName(selectedBank?.code || bankCode, accountNumber);
+  const resolvedName = accountLookup.name;
+  const resolving = accountLookup.loading;
 
   const blocked = flow.busy || !flow.ready || (!!flow.payment && paymentUnresolved(flow.payment));
 
@@ -306,32 +339,13 @@ export function BankTransferScreen() {
     setSelectedBank(b);
     setBankCode(b.code);
     setShowBankPicker(false);
-    setResolvedName(null);
-  };
-
-  const handleResolve = async () => {
-    const code = selectedBank?.code || bankCode;
-    if (!/^\d+$/.test(code) || !/^\d{10}$/.test(accountNumber)) {
-      setError("Select a bank and enter a 10-digit account number.");
-      return;
-    }
-    setResolving(true);
-    setError(null);
-    try {
-      const res = await wallet.api.run((request) => walletApi.resolveAccount(code, accountNumber, request));
-      setResolvedName(res.accountName);
-    } catch (e) {
-      setResolvedName(null);
-      setError(e instanceof Error ? e.message : "Could not verify recipient account name.");
-    } finally {
-      setResolving(false);
-    }
   };
 
   const check = () => {
     try {
       const code = selectedBank?.code || bankCode;
       const value = amountKobo(amount);
+      if (!resolvedName || resolving) throw new Error("Wait for the recipient account name to be confirmed.");
       if (!/^\d+$/.test(code) || !/^\d{10}$/.test(accountNumber))
         throw new Error("Select a bank and enter a 10-digit account number.");
       if (!wallet.balance) throw new Error("Refresh your wallet balance first.");
@@ -425,16 +439,14 @@ export function BankTransferScreen() {
       <WalletInput
         label="Account number"
         value={accountNumber}
-        onChange={(val) => {
-          setAccountNumber(val);
-          setResolvedName(null);
-        }}
+        onChange={setAccountNumber}
         theme={theme}
         numeric
         maxLength={10}
         editable={!review && !blocked}
       />
 
+      {accountLookup.error && <BudgetCopy theme={theme} error>{accountLookup.error}</BudgetCopy>}
       {/* Account Verification Indicator */}
       {accountNumber.length === 10 && (
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: -6 }}>
@@ -445,13 +457,13 @@ export function BankTransferScreen() {
             </View>
           ) : (
             <TouchableOpacity
-              disabled={resolving || review || blocked}
-              onPress={handleResolve}
+              disabled={!accountLookup.error || resolving || review || blocked}
+              onPress={accountLookup.retry}
               style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
             >
               {resolving && <ActivityIndicator size="small" color={theme.accent} />}
               <Text style={{ color: theme.accent, fontWeight: "600", fontSize: 12 }}>
-                {resolving ? "Verifying account…" : "Verify account name"}
+                {resolving ? "Looking up account..." : accountLookup.error ? "Retry lookup" : "Select a bank to find the account name"}
               </Text>
             </TouchableOpacity>
           )}
@@ -499,7 +511,6 @@ export function BankTransferScreen() {
                 .then(() => {
                   setReview(false);
                   setAmount("");
-                  setResolvedName(null);
                 });
             }}
           />

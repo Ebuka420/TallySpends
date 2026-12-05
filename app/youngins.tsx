@@ -1,3 +1,5 @@
+import BackButton from "../components/BackButton";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { Stack, useRouter } from "expo-router";
 import React from "react";
@@ -7,7 +9,6 @@ import { ageOn } from "../src/youngins/model";
 import {
   ActivityIndicator,
   Image,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -78,12 +79,7 @@ export default function YounginsScreen() {
           headerShadowVisible: false,
           headerStyle: { backgroundColor: theme.background },
           headerLeft: () => (
-            <TouchableOpacity
-              onPress={() => router.back()}
-              style={styles.backButton}
-            >
-              <Ionicons name="chevron-back" size={24} color={theme.textPrimary} />
-            </TouchableOpacity>
+            <BackButton color={theme.textPrimary} />
           ),
         }}
       />
@@ -98,9 +94,7 @@ export default function YounginsScreen() {
             <Text style={styles.heroTitle}>
               Open an account{"\n"}for someone below 18.
             </Text>
-            <Text style={styles.heroSubtitle}>
-              Help them learn, save and grow with smart money habits.
-            </Text>
+
             <TouchableOpacity style={styles.heroButton} activeOpacity={0.8} onPress={() => router.push("/youngins-create")} accessibilityRole="button">
               <Ionicons
                 name="add"

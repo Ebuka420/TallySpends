@@ -1,10 +1,12 @@
+import { readStoredSessionTokens } from "../security/tokenStorage";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { preparePhotoUpload } from "./upload";
 import { createProfileRequest } from "./api";
 import { latestSessionTokens } from "../session";
+import { persistAccountData } from "../security/accountDataGuard";
 import { addressMatches, addressRequest, formatAddress, type ProfileAddress } from "./address";
 import { cachedProfile, emptyProfile, parseProfile, profileScope, type Profile, type ProfileUser } from "./model";
-let snapshot = { profile: { ...emptyProfile }, scope: null as string | null, loading: false, error: null as string | null, saving: false, token: null as string | null, refreshToken: null as string | null };
+let snapshot = { profile: { ...emptyProfile }, scope: null as string | null, loading: false, error: null as string | null, saving: false, uploadProgress: null as number | null, token: null as string | null, refreshToken: null as string | null };
 const listeners = new Set<() => void>();
 const controllers = new Set<AbortController>();
 let epoch = 0;
@@ -15,19 +17,28 @@ export const getProfileSnapshot = () => snapshot;
 export function subscribeProfile(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
 function publish(patch: Partial<typeof snapshot>) { snapshot = { ...snapshot, ...patch }; listeners.forEach(listener => listener()); }
 export function publishProfileTokens(token: string, refreshToken?: string) { publish({ token, ...(refreshToken ? { refreshToken } : {}) }); }
-const cacheKey = (scope: string) => "ts_account_profile_v1_" + encodeURIComponent(scope);
+export function publishProfileIdentity(user: ProfileUser) {
+  const scope = profileScope(user);
+  if (!scope) throw new Error("Couldn't identify the signed-in account.");
+  if (snapshot.scope && snapshot.scope !== scope) clearProfileSession();
+  publish({
+    scope,
+    profile: { ...snapshot.profile, ...cachedProfile(user) },
+  });
+}
+export const accountProfileCacheKey = (scope: string) => "ts_account_profile_v1_" + encodeURIComponent(scope);
 export function clearProfileSession(disable = false) {
   signedOut = disable;
   epoch++; controllers.forEach(controller => controller.abort()); hydration = null; lastSync = 0;
-  publish({ profile: { ...emptyProfile }, scope: null, loading: false, error: null, saving: false, token: null, refreshToken: null });
+  publish({ profile: { ...emptyProfile }, scope: null, loading: false, error: null, saving: false, uploadProgress: null, token: null, refreshToken: null });
 }
 async function withRequest<T>(operation: (request: ReturnType<typeof createProfileRequest>) => Promise<T>, expected: number) {
   const controller = new AbortController(); controllers.add(controller);
   const timer = setTimeout(() => controller.abort(), 20000);
   try {
-    const stored = await AsyncStorage.multiGet(["ts_access_token", "ts_refresh_token"]);
-    const token = snapshot.token || stored[0][1];
-    const refreshToken = snapshot.refreshToken || stored[1][1];
+    const stored = await readStoredSessionTokens();
+    const token = snapshot.token || stored?.token || null;
+    const refreshToken = snapshot.refreshToken || stored?.refreshToken || null;
     if (epoch !== expected) throw new Error("Your account changed. Please try again.");
     return await operation(createProfileRequest({ token, refreshToken, saveTokens: async (access, refresh) => {
       if (epoch !== expected) throw new Error("Your account changed. Please try again.");
@@ -39,25 +50,24 @@ async function withRequest<T>(operation: (request: ReturnType<typeof createProfi
 async function commit(profile: Profile, expected: number, scope: string) {
   if (epoch !== expected) throw new Error("Your account changed. Please try again.");
   // Keep residential address server-backed; don't persist it in the device cache.
-  await AsyncStorage.setItem(cacheKey(scope), JSON.stringify({ ...profile, address: "", addressDetails: null }));
+  await persistAccountData(scope, () => AsyncStorage.setItem(accountProfileCacheKey(scope), JSON.stringify({ ...profile, address: "", addressDetails: null })));
   if (epoch === expected) publish({ profile });
 }
 export async function loadAccountProfile(force = false) {
   if (signedOut) return;
   if (hydration) return hydration;
   const started = epoch;
-  const stored = await AsyncStorage.multiGet(["ts_user", "ts_access_token", "ts_refresh_token"]);
+  const [raw, stored] = await Promise.all([AsyncStorage.getItem("ts_user"), readStoredSessionTokens()]);
   if (epoch !== started || signedOut) return;
-  const raw = stored[0][1];
-  const storedToken = stored[1][1];
+  const storedToken = stored?.token ?? null;
   let user: ProfileUser | null = null;
   try { user = raw ? JSON.parse(raw) : null; } catch { /* An unknown owner must never inherit a cache. */ }
-  const scope = storedToken || stored[2][1] ? profileScope(user) : null;
+  const scope = storedToken || stored?.refreshToken ? profileScope(user) : null;
   if (!scope) { if (snapshot.scope) clearProfileSession(); return; }
   if (scope !== snapshot.scope) { clearProfileSession(); publish({ scope, loading: true }); }
   // Do not overwrite a newly rotated in-memory pair with a read started earlier.
   const token = snapshot.token || storedToken;
-  publish({ token, refreshToken: snapshot.refreshToken || stored[2][1] });
+  publish({ token, refreshToken: snapshot.refreshToken || stored?.refreshToken || null });
   if (snapshot.saving) return;
   if (hydration) return hydration;
   if (!force && lastSync && Date.now() - lastSync < 30000) return;
@@ -66,7 +76,7 @@ export async function loadAccountProfile(force = false) {
   const task = (async () => {
     try {
       if (!lastSync) {
-        const rawCache = await AsyncStorage.getItem(cacheKey(scope));
+        const rawCache = await AsyncStorage.getItem(accountProfileCacheKey(scope));
         let cached: Profile | null = null;
         try { if (rawCache) cached = cachedProfile(JSON.parse(rawCache)); } catch { /* Ignore corrupt cache. */ }
         const seeded = cached || { ...emptyProfile, ...parseProfile({ fullName: user?.fullName || "", email: user?.email || "", ...(user?.tallyTag ? { tallyTag: user.tallyTag } : {}), ...(user?.phoneNumber ? { phoneNumber: user.phoneNumber } : {}) }) };
@@ -85,7 +95,7 @@ export async function loadAccountProfile(force = false) {
   return task;
 }
 type ProfilePatch = Partial<Omit<Profile, "address" | "addressDetails">> & { address?: ProfileAddress };
-export async function updateAccountProfile(patch: ProfilePatch, photo?: { uri: string; name: string; type: string }, expectedScope = snapshot.scope) {
+export async function updateAccountProfile(patch: ProfilePatch, photo?: { uri: string; name: string; type: string; width?: number; height?: number }, expectedScope = snapshot.scope) {
   const scope = snapshot.scope;
   if (!scope || scope !== expectedScope) throw new Error("Your account changed. Sign in again before updating your profile.");
   if (snapshot.loading) throw new Error("Your profile is still loading. Please try again in a moment.");
@@ -94,15 +104,31 @@ export async function updateAccountProfile(patch: ProfilePatch, photo?: { uri: s
   publish({ saving: true, error: null });
   try {
     if ("email" in patch || "tallyTag" in patch) throw new Error("Changing email or TallyTag isn't supported by the backend yet. Your account details have not changed.");
-    if (Object.keys(patch).some(key => !["fullName", "phoneNumber", "avatarUrl", "address"].includes(key))) throw new Error("These profile fields are not supported. No device-only change has been saved.");
+    if (Object.keys(patch).some(key => !["fullName", "phoneNumber", "avatarUrl", "address", "defaultCurrency"].includes(key))) throw new Error("These profile fields are not supported. No device-only change has been saved.");
+    if (patch.defaultCurrency !== undefined) {
+      const currency = patch.defaultCurrency.trim().toUpperCase();
+      if (!/^[A-Z]{3}$/.test(currency)) throw new Error("Default currency must be a three-letter currency code.");
+      patch.defaultCurrency = currency;
+    }
+    if (typeof patch.avatarUrl === "string" && patch.avatarUrl !== "") {
+      try {
+        const url = new URL(patch.avatarUrl);
+        if (url.protocol !== "https:" || url.username || url.password) throw new Error();
+      } catch {
+        throw new Error("Profile photo URL is invalid.");
+      }
+    }
     const address = "address" in patch ? addressRequest(patch.address!) : undefined;
-    if (photo || "fullName" in patch || "phoneNumber" in patch || "avatarUrl" in patch || "address" in patch) {
+    if (photo || "fullName" in patch || "phoneNumber" in patch || "avatarUrl" in patch || "address" in patch || "defaultCurrency" in patch) {
       await withRequest(async request => {
         if (photo) {
+          publish({ uploadProgress: 15 });
           const body = await preparePhotoUpload(photo);
+          publish({ uploadProgress: 45 });
           await request("/api/users/me/avatar", { method: "POST", body });
+          publish({ uploadProgress: 85 });
         } else {
-          const body = { ...(patch.fullName !== undefined ? { fullName: patch.fullName } : {}), ...(patch.phoneNumber !== undefined ? { phoneNumber: patch.phoneNumber } : {}), ...(patch.avatarUrl !== undefined ? { avatarUrl: patch.avatarUrl } : {}), ...(address ? { address } : {}) };
+          const body = { ...(patch.fullName !== undefined ? { fullName: patch.fullName } : {}), ...(patch.phoneNumber !== undefined ? { phoneNumber: patch.phoneNumber } : {}), ...(patch.avatarUrl !== undefined ? { avatarUrl: patch.avatarUrl } : {}), ...(patch.defaultCurrency !== undefined ? { defaultCurrency: patch.defaultCurrency } : {}), ...(address ? { address } : {}) };
           await request("/api/users/me", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
         }
         let refreshed: unknown;
@@ -122,5 +148,5 @@ export async function updateAccountProfile(patch: ProfilePatch, photo?: { uri: s
       }, expected);
     } else throw new Error("These profile fields are not supported by the backend sync contract yet. No device-only change has been saved.");
   } catch (error) { if (epoch === expected) publish({ error: error instanceof Error ? error.message : "Couldn't save your profile." }); throw error; }
-  finally { if (epoch === expected) publish({ saving: false }); }
+  finally { if (epoch === expected) publish({ saving: false, uploadProgress: null }); }
 }

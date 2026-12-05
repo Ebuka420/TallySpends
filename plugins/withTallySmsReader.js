@@ -17,7 +17,7 @@ module.exports = function withTallySmsReader(config) {
         $: {
           "android:name": receiverName,
           "android:enabled": "true",
-          "android:exported": "true",
+          "android:exported": "false",
           "android:permission": "android.permission.BROADCAST_SMS",
         },
         "intent-filter": [{ $: { "android:priority": "500" }, action: [{ $: { "android:name": "android.provider.Telephony.SMS_RECEIVED" } }] }],

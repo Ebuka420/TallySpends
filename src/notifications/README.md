@@ -1,5 +1,12 @@
 # Push notifications
 
+Email is a separate backend-delivered channel. No email preference read/update
+contract is confirmed in this repository. Device push permission, push-token
+registration and local inbox actions do not opt users into or out of email.
+See the [email integration audit](../security/EMAIL_INTEGRATION.md) for the missing
+verification/preference contracts and production acceptance checks. No email
+toggles or provider secrets were added to the mobile app.
+
 The native token acquisition remains in `services/pushNotificationService.ts`.
 `api.ts` sends the Swagger-defined authenticated request:
 

@@ -2,10 +2,12 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
+import { AndroidImportance, AndroidNotificationVisibility } from "expo-notifications";
 import { Platform } from "react-native";
 import { registerPushToken } from "../notifications/api";
 import { getProfileSnapshot, publishProfileTokens } from "../profile/repository";
 import { latestSessionTokens } from "../session";
+import { assertAccountDataWritable, persistAccountData } from "../security/accountDataGuard";
 
 // ============================================================================
 // 1. GLOBAL FOREGROUND NOTIFICATION HANDLER
@@ -14,14 +16,16 @@ import { latestSessionTokens } from "../session";
 if (Platform.OS !== "web") {
   try {
     Notifications.setNotificationHandler({
-      handleNotification: async () => ({
-        shouldShowAlert: true,
-        shouldPlaySound: true,
-        shouldSetBadge: true,
-        shouldShowBanner: true,
-        shouldShowList: true,
+      handleNotification: async notification => {
+        const visible = !!getProfileSnapshot().scope && notification.request.content.data?.ownerScope === getProfileSnapshot().scope;
+        return ({
+        shouldShowAlert: visible,
+        shouldPlaySound: visible,
+        shouldSetBadge: visible,
+        shouldShowBanner: visible,
+        shouldShowList: visible,
         priority: Notifications.AndroidNotificationPriority.MAX,
-      }),
+      }); },
     });
   } catch (err) {
     console.warn("⚠️ Could not initialize NotificationHandler:", err);
@@ -49,11 +53,12 @@ export interface PushNotificationPayload {
  *
  * @returns {Promise<string | null>} The ExpoPushToken string or null if unpermitted/simulator.
  */
-export async function registerForPushNotificationsAsync(): Promise<string | null> {
+export async function registerForPushNotificationsAsync(requestPermission = false): Promise<string | null> {
   if (Platform.OS === "web") {
     return null;
   }
 
+  const owner = getProfileSnapshot().scope;
   let token: string | null = null;
 
   // 1. Android Specific Channel Configuration (Required for Android 8.0+)
@@ -61,22 +66,24 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
     try {
       await Notifications.setNotificationChannelAsync("default", {
         name: "TallySpends Transactions & Alerts",
-        importance: Notifications.AndroidImportance.MAX,
+        importance: AndroidImportance.MAX,
         vibrationPattern: [0, 250, 250, 250],
         lightColor: "#8B5CF6", // TallySpends Purple
         enableLights: true,
         enableVibrate: true,
         sound: "default",
         showBadge: true,
+        lockscreenVisibility: AndroidNotificationVisibility.PRIVATE,
       });
 
       await Notifications.setNotificationChannelAsync("budget-alerts", {
         name: "Budget & Savings Warnings",
-        importance: Notifications.AndroidImportance.HIGH,
+        importance: AndroidImportance.HIGH,
         vibrationPattern: [0, 500, 250, 500],
         lightColor: "#EF4444",
         sound: "default",
         showBadge: true,
+        lockscreenVisibility: AndroidNotificationVisibility.PRIVATE,
       });
     } catch (channelErr) {
       console.warn("⚠️ Could not configure Android notification channels:", channelErr);
@@ -94,6 +101,7 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
     const { status: existingStatus } = await Notifications.getPermissionsAsync();
     let finalStatus = existingStatus;
 
+    if (existingStatus !== "granted" && !requestPermission) return null;
     if (existingStatus !== "granted") {
       const { status } = await Notifications.requestPermissionsAsync({
         ios: {
@@ -129,7 +137,9 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
     }
 
     if (token) {
-      await AsyncStorage.setItem(STORAGE_KEY_PUSH_TOKEN, token);
+      if (owner && getProfileSnapshot().scope === owner) {
+        await persistAccountData(owner, () => AsyncStorage.setItem(STORAGE_KEY_PUSH_TOKEN, token!));
+      }
     }
   } catch (error: any) {
     console.warn("⚠️ Push notification registration notice:", error?.message || error);
@@ -149,7 +159,11 @@ export async function syncPushTokenWithBackend(
 ): Promise<boolean> {
   try {
     const session = getProfileSnapshot();
-    const current = () => !signal.aborted && getProfileSnapshot().scope === expectedScope;
+    const current = () => {
+      try { assertAccountDataWritable(expectedScope); }
+      catch { return false; }
+      return !signal.aborted && getProfileSnapshot().scope === expectedScope;
+    };
     if (!current() || !session.token) return false;
     await registerPushToken(pushToken, {
       token: session.token, refreshToken: session.refreshToken,
@@ -178,10 +192,13 @@ export async function syncPushTokenWithBackend(
  * @param {number} [minute=0] - Minute (0 = 8:00 PM)
  */
 export async function scheduleDailyExpenseReminder(hour = 20, minute = 0): Promise<string> {
+  const owner = getProfileSnapshot().scope;
+  if (!owner) throw new Error("Sign in before scheduling an account reminder.");
+  assertAccountDataWritable(owner);
   // Cancel any existing daily reminder first
   await cancelScheduledNotificationById("daily-expense-reminder");
 
-  const identifier = await Notifications.scheduleNotificationAsync({
+  const identifier = await persistAccountData(owner, () => Notifications.scheduleNotificationAsync({
     identifier: "daily-expense-reminder",
     content: {
       title: "📝 Daily Expense Check-In",
@@ -190,6 +207,7 @@ export async function scheduleDailyExpenseReminder(hour = 20, minute = 0): Promi
       badge: 1,
       data: {
         route: "/(tabs)/expenses",
+        ownerScope: getProfileSnapshot().scope,
       },
     },
     trigger: {
@@ -197,7 +215,7 @@ export async function scheduleDailyExpenseReminder(hour = 20, minute = 0): Promi
       hour,
       minute,
     },
-  });
+  }));
 
   console.log(`⏰ Daily expense reminder scheduled for ${hour}:${minute.toString().padStart(2, "0")}`);
   return identifier;
@@ -221,6 +239,7 @@ export async function scheduleInstantLocalNotification({
     return null;
   }
 
+  const owner = getProfileSnapshot().scope;
   try {
     const { status } = await Notifications.getPermissionsAsync();
     if (status !== "granted") {
@@ -233,7 +252,7 @@ export async function scheduleInstantLocalNotification({
       }
     }
 
-    const identifier = await Notifications.scheduleNotificationAsync({
+    const schedule = () => Notifications.scheduleNotificationAsync({
       content: {
         title,
         body,
@@ -247,6 +266,7 @@ export async function scheduleInstantLocalNotification({
         repeats: false,
       },
     });
+    const identifier = owner ? await persistAccountData(owner, schedule) : await schedule();
 
     console.log("✅ Local notification scheduled:", identifier);
     return identifier;
@@ -272,4 +292,13 @@ export async function cancelScheduledNotificationById(identifier: string): Promi
  */
 export async function cancelAllScheduledNotifications(): Promise<void> {
   await Notifications.cancelAllScheduledNotificationsAsync();
+}
+
+// Server token revocation is a separate backend contract; local cleanup is not
+// represented as remote unregistration. Background pushes must use generic copy.
+export async function clearLocalPushState() {
+  await AsyncStorage.removeItem(STORAGE_KEY_PUSH_TOKEN);
+  if (Platform.OS === "web") return;
+  const results = await Promise.allSettled([Notifications.cancelAllScheduledNotificationsAsync(), Notifications.dismissAllNotificationsAsync(), Notifications.clearLastNotificationResponseAsync()]);
+  if (results.some(result => result.status === 'rejected')) throw new Error("Some device notifications could not be cleared.");
 }

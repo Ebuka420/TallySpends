@@ -1,6 +1,8 @@
+import { MotionReveal, MotionPressable } from "../src/motion/Motion";
+import { MOTION } from "../src/motion/tokens";
 import { Ionicons } from "@expo/vector-icons";
 import React from "react";
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ThemePalette } from "../src/theme";
 export function CoachToolSheet({
@@ -23,12 +25,12 @@ export function CoachToolSheet({
   footer?: React.ReactNode;
 }) {
   const insets = useSafeAreaInsets();
-  return <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+  return <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}>
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={[s.overlay, {
       paddingTop: insets.top + 10
     }]}>
-      <Pressable accessibilityLabel={`Close ${title}`} onPress={onClose} style={StyleSheet.absoluteFill} />
-      <View accessibilityViewIsModal style={[s.sheet, {
+      <MotionPressable accessibilityLabel={`Close ${title}`} onPress={onClose} style={StyleSheet.absoluteFill} />
+      <MotionReveal visible={visible} distance={MOTION.distance.sheet} accessibilityViewIsModal style={[s.sheet, {
         backgroundColor: theme.background,
         paddingBottom: Math.max(18, insets.bottom)
       }]}>
@@ -46,15 +48,15 @@ export function CoachToolSheet({
             }]}>{title}</Text><Text style={[s.subtitle, {
               color: theme.textSecondary
             }]}>{subtitle}</Text></View>
-          <Pressable accessibilityRole="button" accessibilityLabel={`Close ${title}`} onPress={onClose} style={[s.close, {
+          <MotionPressable accessibilityRole="button" accessibilityLabel={`Close ${title}`} onPress={onClose} style={[s.close, {
             backgroundColor: theme.surfaceSoft
-          }]}><Ionicons name="close" size={21} color={theme.textPrimary} /></Pressable>
+          }]}><Ionicons name="close" size={21} color={theme.textPrimary} /></MotionPressable>
         </View>
         <ScrollView key={title} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={s.body}>{children}</ScrollView>
         {footer && <View style={[s.footer, {
           borderColor: theme.border
         }]}>{footer}</View>}
-      </View>
+      </MotionReveal>
     </KeyboardAvoidingView>
   </Modal>;
 }

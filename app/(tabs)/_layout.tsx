@@ -1,17 +1,26 @@
-import { useReducedMotion } from "../../components/AuthBackdrop";
-import { withAlpha } from "../../src/theme";
+import { prepareSelectionFeedback } from "../../src/feedback/selection";
 import { Ionicons } from "@expo/vector-icons";
-// Fallback: avoid requiring `expo-blur` so builds succeed when it's not installed
+import Animated, {
+    useAnimatedStyle,
+} from "react-native-reanimated";
+import { TutorialTarget } from "../../components/SmartCoachTutorialLayer";
+import {
+    MotionPressable,
+    useHomeStage,
+    useMotionReduced,
+} from "../../src/motion/Motion";
+import { MOTION } from "../../src/motion/tokens";
+import { TAB_BAR_HEIGHT, TAB_BAR_PADDING, tabBarColors, tabBarMetrics } from "../../src/navigation/tabBarAppearance";
+import { useSlidingSelection } from "../../src/navigation/useSlidingSelection";
 import { Tabs } from "expo-router";
 import React from "react";
 import {
-  Animated,
-  Dimensions,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
+    Keyboard,
+    StyleSheet,
+    useWindowDimensions,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { usePreferences } from "../../src/settings";
 import { useAppStore } from "../../src/store";
 
 function CustomTabBar({
@@ -19,88 +28,88 @@ function CustomTabBar({
   descriptors,
   emitter,
   navigateToTab,
-  themeMode,
   theme,
   tabBarAlpha,
 }: any) {
-  const [slideAnim] = React.useState(() => new Animated.Value(state.index));
-  const reduced = useReducedMotion();
-
+  const reduced = useMotionReduced();
+  const entrance = useHomeStage("navigation", "fade");
+  const insets = useSafeAreaInsets();
+  const {
+    values: { curvedTabBar, tabBarShade },
+  } = usePreferences();
+  const colors = tabBarColors(theme, tabBarShade, tabBarAlpha);
+  const [keyboardVisible, setKeyboardVisible] = React.useState(false);
   React.useEffect(() => {
-    if (reduced !== false) { slideAnim.setValue(state.index); return; }
-    const movement = Animated.spring(slideAnim, {
-      toValue: state.index,
-      useNativeDriver: true,
-      friction: theme.identity.motion.damping / 3,
-      tension: theme.identity.motion.stiffness / 3,
-    });
-    movement.start();
-    return () => movement.stop();
-  }, [state.index, reduced, slideAnim, theme.identity.motion.damping, theme.identity.motion.stiffness]);
+    const show = Keyboard.addListener("keyboardDidShow", () =>
+      setKeyboardVisible(true),
+    );
+    const hide = Keyboard.addListener("keyboardDidHide", () =>
+      setKeyboardVisible(false),
+    );
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
 
-  const { width: screenWidth } = Dimensions.get("window");
-  const containerWidth = screenWidth - 36;
-  const padding = 6;
-  const tabWidth = (containerWidth - padding * 2) / state.routes.length;
-
-  const translateX = slideAnim.interpolate({
-    inputRange: [0, state.routes.length - 1],
-    outputRange: [0, (state.routes.length - 1) * tabWidth],
+  const { width: screenWidth } = useWindowDimensions();
+  const { width: containerWidth, tabWidth, selectionSize, selectionTop } = tabBarMetrics(screenWidth - insets.left - insets.right, state.routes.length);
+  const padding = TAB_BAR_PADDING;
+  const selection = useSlidingSelection(state.index, state.routes.length, tabWidth, next => {
+    const route = state.routes[next];
+    if (!route) return false;
+    const event = emitter.emit({ type: "tabPress", target: route.key, canPreventDefault: true });
+    if (event.defaultPrevented) return false;
+    if (next !== state.index) navigateToTab(route.key);
+    return true;
   });
+  const slideAnim = selection.position;
 
+  const indicatorStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: slideAnim.value * tabWidth }],
+  }));
+
+  if (keyboardVisible) return null;
   return (
-    <View
+    <Animated.View
+      {...selection.panHandlers}
       style={[
         styles.tabBarContainer,
-        { width: containerWidth, borderColor: theme.border },
+        entrance,
+        {
+          width: containerWidth,
+          left:
+            insets.left +
+            (screenWidth - insets.left - insets.right - containerWidth) / 2,
+          bottom: insets.bottom,
+          borderRadius: curvedTabBar ? TAB_BAR_HEIGHT / 2 : 18,
+          backgroundColor: colors.background,
+        },
       ]}
     >
-      {/* Background glass blur (fallback view when expo-blur isn't installed) */}
-      <View style={StyleSheet.absoluteFill} />
-      <View
+      {/* Circular selection stays centred beneath the active icon. */}
+      <Animated.View
+        pointerEvents="none"
         style={[
-          styles.tabBarOverlay,
+          styles.slidingIndicator,
+          indicatorStyle,
           {
-            backgroundColor:
-              withAlpha(theme.surface, Math.max(.2, tabBarAlpha)),
+            left: padding + (tabWidth - selectionSize) / 2,
+            top: selectionTop,
+            width: selectionSize,
+            height: selectionSize,
+            borderRadius: selectionSize / 2,
+            backgroundColor: colors.selection,
           },
         ]}
       />
-
-      {/* Sliding Glass Pill */}
-      <Animated.View
-        style={[
-          styles.slidingIndicator,
-          {
-            width: tabWidth,
-            transform: [{ translateX }],
-            backgroundColor:
-              theme.accentSoft,
-            borderColor:
-              theme.border,
-          },
-        ]}
-      >
-        {/* inner blur fallback */}
-        <View style={StyleSheet.absoluteFill} />
-      </Animated.View>
 
       {/* Tabs */}
       {state.routes.map((route: any, index: number) => {
         const { options } = descriptors[route.key];
         const isFocused = state.index === index;
 
-        const onPress = () => {
-          const event = emitter.emit({
-            type: "tabPress",
-            target: route.key,
-            canPreventDefault: true,
-          });
-
-          if (!isFocused && !event.defaultPrevented) {
-            navigateToTab(route.key);
-          }
-        };
+        const onPress = () => selection.select(index);
 
         const onLongPress = () => {
           emitter.emit({
@@ -112,57 +121,52 @@ function CustomTabBar({
         // Determine icon name
         let iconName = "home-outline";
         if (route.name === "index")
-          iconName = isFocused ? "home" : "home-outline";
+          iconName = "home-outline";
         else if (route.name === "expenses")
-          iconName = isFocused ? "document-text" : "document-text-outline";
+          iconName = "document-text-outline";
         else if (route.name === "budget")
-          iconName = isFocused ? "wallet" : "wallet-outline";
+          iconName = "wallet-outline";
         else if (route.name === "analytics")
-          iconName = isFocused ? "bar-chart" : "bar-chart-outline";
+          iconName = "bar-chart-outline";
         else if (route.name === "more")
-          iconName = isFocused
-            ? "ellipsis-horizontal"
-            : "ellipsis-horizontal-outline";
+          iconName = "ellipsis-horizontal";
 
         const label = options.title !== undefined ? options.title : route.name;
 
         return (
-          <Pressable
+          <TutorialTarget
             key={route.key}
-            accessibilityRole="button"
-            accessibilityState={isFocused ? { selected: true } : {}}
-            accessibilityLabel={options.tabBarAccessibilityLabel}
-            testID={options.tabBarTestID}
-            onPress={onPress}
-            onLongPress={onLongPress}
-            style={styles.tabItem}
+            id={"tab-" + route.name}
+            style={{ flex: 1, height: "100%" }}
           >
-            <Ionicons
-              name={iconName as any}
-              size={20}
-              color={isFocused ? theme.accent : theme.textSecondary}
-              style={{ marginBottom: 2 }}
-            />
-            <Text
-              style={[
-                styles.tabLabel,
-                {
-                  color: isFocused ? theme.accent : theme.textSecondary,
-                  fontWeight: isFocused ? "700" : "500",
-                },
-              ]}
+            <MotionPressable
+              key={route.key}
+              accessibilityRole="button"
+              accessibilityState={isFocused ? { selected: true } : {}}
+              accessibilityLabel={options.tabBarAccessibilityLabel ?? label}
+              accessibilityHint="Tap or swipe across the navigation bar to switch pages"
+              testID={options.tabBarTestID}
+              onPress={onPress}
+              onLongPress={onLongPress}
+              style={styles.tabItem}
             >
-              {label}
-            </Text>
-          </Pressable>
+              <Ionicons
+                name={iconName as any}
+                size={22}
+                color={isFocused ? colors.active : colors.inactive}
+              />
+            </MotionPressable>
+          </TutorialTarget>
         );
       })}
-    </View>
+    </Animated.View>
   );
 }
 
 export default function TabLayout() {
-  const { tabBarOpacity, themeMode, theme } = useAppStore();
+  const { tabBarOpacity, theme } = useAppStore();
+  React.useEffect(() => { void prepareSelectionFeedback(); }, []);
+  const reduced = useMotionReduced();
   const tabBarAlpha = Math.max(0, Math.min(1, tabBarOpacity ?? 0.72));
 
   return (
@@ -170,13 +174,18 @@ export default function TabLayout() {
       tabBar={(props) => (
         <CustomTabBar
           {...props}
-          themeMode={themeMode}
           theme={theme}
           tabBarAlpha={tabBarAlpha}
         />
       )}
       screenOptions={{
         headerShown: false,
+        animation: reduced ? "none" : "shift",
+        transitionSpec: {
+          animation: "timing",
+          config: { duration: reduced ? 0 : MOTION.duration.page },
+        },
+        tabBarHideOnKeyboard: true,
       }}
     >
       <Tabs.Screen name="index" options={{ title: "Home" }} />
@@ -191,31 +200,18 @@ export default function TabLayout() {
 const styles = StyleSheet.create({
   tabBarContainer: {
     position: "absolute",
-    left: 18,
-    bottom: 12,
-    height: 60,
-    borderRadius: 22,
+    height: TAB_BAR_HEIGHT,
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 6,
-    borderWidth: 1,
-    overflow: "hidden",
+    paddingHorizontal: TAB_BAR_PADDING,
     shadowColor: "#000",
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.1,
-    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 5 },
+    shadowOpacity: 0.18,
+    shadowRadius: 10,
     elevation: 8,
-  },
-  tabBarOverlay: {
-    ...StyleSheet.absoluteFill,
   },
   slidingIndicator: {
     position: "absolute",
-    height: 48,
-    left: 6,
-    borderRadius: 16,
-    borderWidth: 0.5,
-    overflow: "hidden",
   },
   tabItem: {
     flex: 1,
@@ -224,9 +220,4 @@ const styles = StyleSheet.create({
     alignItems: "center",
     zIndex: 2,
   },
-  tabLabel: {
-    fontSize: 10.5,
-  },
 });
-
-

@@ -1,3 +1,5 @@
+import BackButton from "../components/BackButton";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import React, { useEffect, useRef, useState } from "react";
@@ -8,7 +10,6 @@ import {
     Alert,
     KeyboardAvoidingView,
     Platform,
-    SafeAreaView,
     ScrollView,
     StyleSheet,
     Text,
@@ -76,12 +77,7 @@ export default function RateUsScreen() {
       >
         {/* Header */}
         <View style={styles.header}>
-          <TouchableOpacity
-            onPress={() => router.back()}
-            style={styles.backButton}
-          >
-            <Ionicons name="arrow-back" size={24} color={theme.textPrimary} />
-          </TouchableOpacity>
+          <BackButton color={theme.textPrimary} />
           <Text style={styles.headerTitle}>Rate Us</Text>
           <View style={{ width: 40 }} />
         </View>
@@ -91,13 +87,7 @@ export default function RateUsScreen() {
           showsVerticalScrollIndicator={false}
         >
           {/* Intro Hero Context */}
-          <View style={styles.heroSection}>
-            <Text style={styles.heroTitle}>Your Opinion Matters!</Text>
-            <Text style={styles.heroSubtitle}>
-              Help us build the absolute best financial platform for you. Rate
-              your experience and share your suggestions.
-            </Text>
-          </View>
+
 
           {/* Interactive Star Row */}
           <View style={styles.ratingCard}>
@@ -115,9 +105,9 @@ export default function RateUsScreen() {
                 >
                   <Ionicons
                     name={star <= rating ? "star" : "star-outline"}
-                    size={40}
+                    size={32}
                     color={star <= rating ? theme.accent : theme.border}
-                    style={{ marginHorizontal: 6 }}
+                    style={{ marginHorizontal: 4 }}
                   />
                 </TouchableOpacity>
               ))}
@@ -222,34 +212,13 @@ const getStyles = (theme: any) =>
       borderColor: theme.border,
       backgroundColor: theme.surface,
     },
-    backButton: {
-      padding: 8,
-    },
-    headerTitle: {
+    headerTitle: { flexShrink: 1, textAlign: "center",
       fontSize: 18,
       fontWeight: "700",
       color: theme.textPrimary,
     },
     scrollContent: {
       padding: 16,
-    },
-    heroSection: {
-      alignItems: "center",
-      marginBottom: 24,
-      marginTop: 8,
-    },
-    heroTitle: {
-      fontSize: 22,
-      fontWeight: "700",
-      color: theme.textPrimary,
-      marginBottom: 8,
-    },
-    heroSubtitle: {
-      fontSize: 14,
-      color: theme.textSecondary,
-      textAlign: "center",
-      lineHeight: 20,
-      paddingHorizontal: 12,
     },
     ratingCard: {
       backgroundColor: theme.surface,

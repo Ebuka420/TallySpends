@@ -27,6 +27,21 @@ test('invalid or missing financial data cannot silently become zero', () => {
     assert.throws(() => decodeAnalytics(value));
   }
 });
+test('missing savings is represented as unavailable instead of fabricated zero', () => {
+  const value = sample();
+  value.totals.totalSavings = null;
+  value.totals.savingsChangePercent = null;
+  value.trendPoints = [{ pointDate: '2026-11-02', income: 20, expenses: 12.34, savings: null }];
+  const data = decodeAnalytics(value);
+  assert.equal(data.totals.totalSavings, null);
+  assert.equal(data.totals.savingsChangePercent, null);
+  assert.equal(data.trendPoints[0].savings, null);
+  for (const invalid of ['', '0', false, -1]) {
+    const invalidValue = sample();
+    invalidValue.totals.totalSavings = invalid;
+    assert.throws(() => decodeAnalytics(invalidValue), /invalid savings/);
+  }
+});
 test('load and refresh send the selected period and anchor, rejecting wrong periods and API errors', async () => {
   const calls = [];
   const request = async (path, init) => { calls.push({ path, init }); return { status: 200, data: path === '/api/transactions' ? [] : sample() }; };

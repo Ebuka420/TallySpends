@@ -1,12 +1,14 @@
+import BackButton from "../components/BackButton";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React from 'react';
-import { SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useAppStore } from '../src/store';
 export default function InvitationScreen() {
   const router = useRouter(); const { theme } = useAppStore(); const styles = React.useMemo(() => getStyles(theme), [theme]);
   return <SafeAreaView style={styles.container}>
-    <View style={styles.header}><TouchableOpacity style={styles.backButton} onPress={() => router.back()}><Ionicons name="arrow-back" size={24} color={theme.textPrimary} /></TouchableOpacity><Text style={styles.headerTitle}>Rewards & Missions</Text><View style={{ width: 40 }} /></View>
+    <View style={styles.header}><BackButton color={theme.textPrimary} /><Text style={styles.headerTitle}>Rewards & Missions</Text><View style={{ width: 40 }} /></View>
     <ScrollView contentContainerStyle={styles.scrollContent}><View style={styles.heroCard}><View style={styles.giftIconContainer}><Ionicons name="gift" size={32} color={theme.surface} /></View><Text style={styles.heroTitle}>Invitation rewards</Text><Text style={styles.heroSubtitle}>Coming soon. Referral codes, reward earnings, and missions are not available yet.</Text></View></ScrollView>
   </SafeAreaView>;
 }
@@ -29,7 +31,7 @@ const getStyles = (theme: any) =>
   backButton: {
     padding: 8,
   },
-      headerTitle: {
+      headerTitle: { flexShrink: 1, textAlign: "center",
         fontSize: 18,
         fontWeight: "700",
         color: theme.textPrimary,

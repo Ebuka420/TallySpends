@@ -1,10 +1,11 @@
+import ScrollingDatePicker from "./ScrollingDatePicker";
 import { Ionicons } from "@expo/vector-icons";
-import { BlurView } from "expo-blur";
-import { useRouter, type Href } from "expo-router";
-import React, { useEffect, useRef, useState } from "react";
+import { useFocusEffect, useRouter, type Href } from "expo-router";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
+  BackHandler,
   Keyboard,
   KeyboardAvoidingView,
   Modal,
@@ -17,12 +18,12 @@ import {
   type ViewStyle,
   View,
 } from "react-native";
-import type { ScrollViewInstance } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { localDate, minor, money } from "../src/budget/ledger";
 import type { ThemePalette } from "../src/theme";
 import Motion, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useReducedMotion } from "./AuthBackdrop";
+import BackButton from "./BackButton";
 const MotionPressable = Motion.createAnimatedComponent(Pressable);
 
 export function BudgetButton({
@@ -80,6 +81,9 @@ export function BudgetFrame({
   action,
   backTo,
   backLabel,
+  onBack,
+  backDisabled = false,
+  contentKey,
 }: {
   title: string;
   theme: ThemePalette;
@@ -87,42 +91,35 @@ export function BudgetFrame({
   action?: React.ReactNode;
   backTo?: Href;
   backLabel?: string;
+  onBack?: () => void;
+  backDisabled?: boolean;
+  contentKey?: string;
 }) {
   const router = useRouter();
+  useFocusEffect(useCallback(() => {
+    if (!onBack && !backDisabled) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!backDisabled) onBack?.();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [onBack, backDisabled]));
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }}>
       <View style={ui.header}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={backLabel ? `Back to ${backLabel}` : "Go back"}
-          onPress={() =>
+        <View style={{ borderRadius: 14, backgroundColor: theme.surface }}>
+        <BackButton color={theme.textPrimary} disabled={backDisabled}
+          onPress={onBack ?? (() =>
             backTo
               ? router.dismissTo(backTo)
               : router.canGoBack()
                 ? router.back()
-                : router.replace("/(tabs)/budget")
-          }
-          style={[
-            ui.back,
-            { backgroundColor: theme.surface, borderColor: theme.border },
-          ]}
-        >
-          <Ionicons name="chevron-back" size={22} color={theme.textPrimary} />
-        </Pressable>
-        <View style={{ flex: 1, gap: 3 }}>
-          {backTo && backLabel && (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Back to ${backLabel}`}
-              onPress={() => router.dismissTo(backTo)}
-            >
-              <Text
-                style={{ color: theme.accent, fontSize: 11, fontWeight: "600" }}
-              >
-                Back to {backLabel}
-              </Text>
-            </Pressable>
+                : router.replace("/(tabs)")
           )}
+        />
+        </View>
+        <View style={{ flex: 1, gap: 3 }}>
+          {backLabel && <Text style={{ color: theme.accent, fontSize: 11, fontWeight: '600' }}>Back to {backLabel}</Text>}
           <Text
             accessibilityRole="header"
             numberOfLines={2}
@@ -135,9 +132,9 @@ export function BudgetFrame({
       </View>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
-        <ScrollView
+        <ScrollView key={contentKey}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={ui.content}
         >
@@ -253,6 +250,8 @@ export function AmountPad({
   accessory,
   limitLabel = "Available",
   allowEmpty = false,
+  doneDisabled = false,
+  amountSuffix,
 }: {
   visible: boolean;
   value: string;
@@ -265,6 +264,8 @@ export function AmountPad({
   accessory?: React.ReactNode;
   limitLabel?: string;
   allowEmpty?: boolean;
+  doneDisabled?: boolean;
+  amountSuffix?: string;
 }) {
   const press = (key: string) => {
     if (key === "delete") return onChange(value.slice(0, -1));
@@ -277,16 +278,19 @@ export function AmountPad({
     amountMinor = minor(value);
   } catch {}
   const overLimit = available !== undefined && amountMinor > available;
-  const valid = (amountMinor > 0 && !overLimit) || (allowEmpty && value === "");
+  const valid = !doneDisabled && ((amountMinor > 0 && !overLimit) || (allowEmpty && value === ""));
   const [whole = "", fraction] = value.split(".");
   const displayed = `${whole ? Number(whole).toLocaleString("en-NG") : "0"}${fraction !== undefined ? `.${fraction}` : ""}`;
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" presentationStyle="fullScreen"
+      statusBarTranslucent navigationBarTranslucent onShow={Keyboard.dismiss} onRequestClose={onClose}>
+      <SafeAreaProvider>
       <SafeAreaView style={{ flex: 1, backgroundColor: theme.surface }}>
         <View style={ui.header}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Close keypad"
+            hitSlop={8}
             onPress={onClose}
             style={[ui.back, { backgroundColor: theme.surfaceSoft }]}
           >
@@ -308,6 +312,7 @@ export function AmountPad({
           <View style={{ width: 44 }} />
         </View>
         <ScrollView
+          style={{ flex: 1 }}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={ui.padContent}
         >
@@ -319,6 +324,7 @@ export function AmountPad({
               numberOfLines={1}
             >
               ₦{displayed}
+              {amountSuffix && <Text style={{ fontSize: 14, color: theme.textSecondary }}>{amountSuffix}</Text>}
             </Text>
             {accessory}
             {available !== undefined && <View
@@ -413,6 +419,7 @@ export function AmountPad({
           </View>
         </ScrollView>
       </SafeAreaView>
+      </SafeAreaProvider>
     </Modal>
   );
 }
@@ -439,86 +446,6 @@ export function AmountInput({
       onDone={() => { onChangeText?.(draft); setOpen(false); }} theme={theme} title={title} available={available} allowEmpty={allowEmpty} />
   </>;
 }
-function DateWheel({
-  values,
-  selected,
-  onSelect,
-  theme,
-  label,
-}: {
-  values: { value: number; label: string }[];
-  selected: number;
-  onSelect: (value: number) => void;
-  theme: ThemePalette;
-  label: string;
-}) {
-  const scroll = useRef<ScrollViewInstance | null>(null);
-  const [width, setWidth] = useState(0);
-  const index = values.findIndex((v) => v.value === selected);
-  useEffect(() => {
-    if (width)
-      scroll.current?.scrollTo({ x: Math.max(0, index) * 68, animated: false });
-  }, [index, width]);
-  return (
-    <View>
-      <Text
-        style={[ui.padHint, { color: theme.textSecondary, marginBottom: 8 }]}
-      >
-        {label}
-      </Text>
-      <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
-        <ScrollView
-          ref={scroll}
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          snapToInterval={68}
-          decelerationRate="fast"
-          contentContainerStyle={{
-            paddingHorizontal: Math.max(0, (width - 68) / 2),
-          }}
-          onMomentumScrollEnd={(event) => {
-            const i = Math.max(
-              0,
-              Math.min(
-                values.length - 1,
-                Math.round(event.nativeEvent.contentOffset.x / 68),
-              ),
-            );
-            onSelect(values[i].value);
-          }}
-        >
-          {values.map((item) => (
-            <Pressable
-              key={item.value}
-              accessibilityRole="button"
-              accessibilityLabel={`${label} ${item.label}`}
-              accessibilityState={{ selected: item.value === selected }}
-              onPress={() => onSelect(item.value)}
-              style={[
-                ui.wheelItem,
-                {
-                  borderColor:
-                    item.value === selected ? theme.textPrimary : theme.border,
-                  opacity: item.value === selected ? 1 : 0.45,
-                },
-              ]}
-            >
-              <Text
-                style={{
-                  color: theme.textPrimary,
-                  fontSize: 20,
-                  fontWeight: "700",
-                }}
-              >
-                {item.label}
-              </Text>
-            </Pressable>
-          ))}
-        </ScrollView>
-      </View>
-    </View>
-  );
-}
 export function SavingsDate({
   label,
   value,
@@ -531,7 +458,6 @@ export function SavingsDate({
   theme: ThemePalette;
 }) {
   const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState(new Date());
   const date = new Date(`${value}T12:00:00`);
   return (
     <View>
@@ -540,7 +466,6 @@ export function SavingsDate({
         accessibilityRole="button"
         accessibilityLabel={`${label}: ${value}`}
         onPress={() => {
-          setDraft(date);
           setOpen(true);
         }}
         style={[ui.input, ui.row, { borderColor: theme.border }]}
@@ -554,160 +479,14 @@ export function SavingsDate({
           })}
         </Text>
       </Pressable>
-      <Modal
-        visible={open}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setOpen(false)}
-      >
-        <View style={ui.overlay}>
-          <BlurView
-            intensity={25}
-            tint={theme.textPrimary === "#F7F4F8" ? "dark" : "light"}
-            style={StyleSheet.absoluteFill}
-          />
-          <Pressable
-            accessibilityLabel="Close date picker"
-            onPress={() => setOpen(false)}
-            style={StyleSheet.absoluteFill}
-          />
-          <View
-            accessibilityViewIsModal
-            style={[
-              ui.sheet,
-              { backgroundColor: theme.surface, paddingBottom: 35 },
-            ]}
-          >
-            <ScrollView contentContainerStyle={{ gap: 12 }}>
-              <View style={ui.handle} />
-              <Text
-                style={[
-                  ui.heading,
-                  { color: theme.textPrimary, textAlign: "center" },
-                ]}
-              >
-                {label}
-              </Text>
-              <View
-                style={[ui.balancePill, { backgroundColor: theme.surfaceSoft }]}
-              >
-                <Text style={{ color: theme.textSecondary, fontWeight: "600" }}>
-                  {draft.toLocaleDateString("en-NG", {
-                    day: "numeric",
-                    month: "long",
-                    year: "numeric",
-                  })}
-                </Text>
-              </View>
-              <DateWheel
-                theme={theme}
-                label="Year"
-                values={Array.from({ length: 21 }, (_, i) => ({
-                  value: new Date().getFullYear() - 5 + i,
-                  label: String(new Date().getFullYear() - 5 + i),
-                }))}
-                selected={draft.getFullYear()}
-                onSelect={(year) =>
-                  setDraft(
-                    new Date(
-                      year,
-                      draft.getMonth(),
-                      Math.min(
-                        draft.getDate(),
-                        new Date(year, draft.getMonth() + 1, 0).getDate(),
-                      ),
-                      12,
-                    ),
-                  )
-                }
-              />
-              <DateWheel
-                theme={theme}
-                label="Month"
-                values={Array.from({ length: 12 }, (_, i) => ({
-                  value: i,
-                  label: new Date(2026, i, 1).toLocaleDateString("en-NG", {
-                    month: "short",
-                  }),
-                }))}
-                selected={draft.getMonth()}
-                onSelect={(month) =>
-                  setDraft(
-                    new Date(
-                      draft.getFullYear(),
-                      month,
-                      Math.min(
-                        draft.getDate(),
-                        new Date(draft.getFullYear(), month + 1, 0).getDate(),
-                      ),
-                      12,
-                    ),
-                  )
-                }
-              />
-              <DateWheel
-                theme={theme}
-                label="Day"
-                values={Array.from(
-                  {
-                    length: new Date(
-                      draft.getFullYear(),
-                      draft.getMonth() + 1,
-                      0,
-                    ).getDate(),
-                  },
-                  (_, i) => ({ value: i + 1, label: String(i + 1) }),
-                )}
-                selected={draft.getDate()}
-                onSelect={(day) =>
-                  setDraft(
-                    new Date(draft.getFullYear(), draft.getMonth(), day, 12),
-                  )
-                }
-              />
-              <View
-                style={{
-                  height: 18,
-                  width: 2,
-                  alignSelf: "center",
-                  backgroundColor: theme.textPrimary,
-                }}
-              />
-              <Text
-                style={{
-                  color: theme.textPrimary,
-                  textAlign: "center",
-                  fontSize: 12,
-                }}
-              >
-                Selected
-              </Text>
-              <View style={ui.pillButton}>
-                <BudgetButton
-                  theme={theme}
-                  title="Continue"
-                  pill
-                  onPress={() => {
-                    onChange(localDate(draft));
-                    setOpen(false);
-                  }}
-                />
-              </View>
-              <BudgetButton
-                theme={theme}
-                title="Cancel"
-                secondary
-                onPress={() => setOpen(false)}
-              />
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
+      <ScrollingDatePicker visible={open} value={date} title={label} theme={theme}
+        onChange={selected => onChange(localDate(selected))} onClose={() => setOpen(false)} />
     </View>
   );
 }
 export const ui = StyleSheet.create({
   header: {
+    flexShrink: 0,
     paddingHorizontal: 20,
     paddingVertical: 12,
     flexDirection: "row",
@@ -715,6 +494,7 @@ export const ui = StyleSheet.create({
     gap: 12,
   },
   back: {
+    flexShrink: 0,
     width: 44,
     height: 44,
     borderRadius: 14,
@@ -792,15 +572,6 @@ export const ui = StyleSheet.create({
     marginTop: 18,
     borderRadius: 30,
     overflow: "hidden",
-  },
-  wheelItem: {
-    width: 64,
-    marginHorizontal: 2,
-    borderRadius: 28,
-    borderWidth: 1.5,
-    height: 42,
-    alignItems: "center",
-    justifyContent: "center",
   },
   padHint: {
     textAlign: "center",

@@ -1,5 +1,5 @@
 import { API_URL } from "../api";
-import { refreshSession, sessionHasExpired, SessionExpiredError } from "../session";
+import { refreshSession, expireSession, sessionHasExpired, SessionExpiredError } from "../session";
 
 export type LinkedBankAccount = {
   id: string;
@@ -150,6 +150,7 @@ export function createBankRequest(session: BankSession, signal: AbortSignal, sen
     catch { throw new BankRequestError(signal.aborted
       ? "The bank request timed out or was cancelled. Check your accounts before linking again."
       : "Couldn't connect to the bank service. Check your connection and try again.", method === "POST"); }
+    if (response.status === 401) { await expireSession(); throw new SessionExpiredError(); }
     if (!response.ok) {
       throw new BankRequestError(response.status === 401
         ? "Your session has expired. Sign in again to continue."

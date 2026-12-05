@@ -47,5 +47,10 @@ export async function importEligibleBankAlerts(
     method: "POST",
     body: JSON.stringify(body),
   });
-  return { submitted: eligible.length, response: decodeSmsImportResponse(response) };
+  const decoded = decodeSmsImportResponse(response);
+  const indexes = new Set(decoded.results.map(result => result.index));
+  if (decoded.results.length !== eligible.length || indexes.size !== eligible.length || decoded.results.some(result => result.index >= eligible.length)) {
+    throw new Error("The service did not confirm every submitted alert exactly once. Alerts remain queued for retry.");
+  }
+  return { submitted: eligible.length, response: decoded };
 }

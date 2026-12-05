@@ -168,7 +168,7 @@ export default function YounginsCreateScreen() {
   </View>;
 
   return <BudgetFrame title="Create a Youngins Account" theme={theme} backTo="/youngins" backLabel="Youngins">
-    <BudgetCopy theme={theme}>A smarter financial start for your little one.</BudgetCopy>
+
     {previewMode && !consented && !previewComplete ? <BudgetCard theme={theme}>
       <BudgetCopy theme={theme}>Developer preview only. This is not the approved privacy notice, and continuing here does not record consent or create an account. Use synthetic details only. Nothing entered will be sent to the backend.</BudgetCopy>
       <BudgetButton theme={younginsBrand(theme)} title="Open registration preview" onPress={() => { setConsented(true); setError(null); setStep(1); }} />

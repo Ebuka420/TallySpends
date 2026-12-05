@@ -9,7 +9,6 @@ export const BANK_LOGOS: Record<string, ImageSourcePropType> = {
   "asosavings": require("../../assets/banks/asosavings.png"),
   "cemcs-microfinance-bank": require("../../assets/banks/cemcs-microfinance-bank.png"),
   "citibank-nigeria": require("../../assets/banks/citibank-nigeria.png"),
-  "default-image": require("../../assets/banks/default-image.png"),
   "ecobank-nigeria": require("../../assets/banks/ecobank-nigeria.png"),
   "ekondo-microfinance-bank": require("../../assets/banks/ekondo-microfinance-bank.png"),
   "fidelity-bank": require("../../assets/banks/fidelity-bank.png"),
@@ -19,6 +18,9 @@ export const BANK_LOGOS: Record<string, ImageSourcePropType> = {
   "guaranty-trust-bank": require("../../assets/banks/guaranty-trust-bank.png"),
   "heritage-bank": require("../../assets/banks/heritage-bank.png"),
   "keystone-bank": require("../../assets/banks/keystone-bank.png"),
+  "kuda-microfinance-bank": require("../../assets/banks/kuda-bank.png"),
+  "kuda-mfb": require("../../assets/banks/kuda-bank.png"),
+  "paycom-(opay)": require("../../assets/banks/paycom.png"),
   "kuda-bank": require("../../assets/banks/kuda-bank.png"),
   "lotus-bank": require("../../assets/banks/lotus-bank.png"),
   "moniepoint-mfb-ng": require("../../assets/banks/moniepoint-mfb-ng.png"),
@@ -53,12 +55,15 @@ export function bankDisplayName(bank: NigerianBank) {
 export type BankIdentity = { bankCode?: string; bankSlug?: string; bankName?: string; providerId?: string };
 const normalizeBank = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
 const BANK_ALIASES: Record<string, string> = {
+  kudabank: "kuda-microfinance-bank", kudamfb: "kuda-microfinance-bank",
+  kudamicrofinancebank: "kuda-microfinance-bank", moniepointmicrofinancebank: "moniepoint-mfb-ng",
+  guarantytrustbanknigeria: "guaranty-trust-bank", zenithbanknigeria: "zenith-bank",
   gtbank: "guaranty-trust-bank", gtco: "guaranty-trust-bank", guarantytrust: "guaranty-trust-bank",
   guarantytrustbankplc: "guaranty-trust-bank", access: "access-bank", accessbankplc: "access-bank",
   uba: "united-bank-for-africa", firstbank: "first-bank-of-nigeria", firstbankofnigerialimited: "first-bank-of-nigeria",
   fcmb: "first-city-monument-bank", stanbicibtc: "stanbic-ibtc-bank", zenith: "zenith-bank",
   zenithbankplc: "zenith-bank", fidelity: "fidelity-bank", wema: "wema-bank", unionbank: "union-bank-of-nigeria",
-  ecobank: "ecobank-nigeria", kuda: "kuda-bank", moniepoint: "moniepoint-mfb-ng", opay: "paycom",
+  ecobank: "ecobank-nigeria", kuda: "kuda-microfinance-bank", moniepoint: "moniepoint-mfb-ng", opay: "paycom",
   opaypaycom: "paycom", opaydigitalserviceslimited: "paycom", opaymicrofinancebank: "paycom",
   opaymicrofinancebanklimited: "paycom",
   palmpaylimited: "palmpay", palmpayltd: "palmpay",
@@ -70,9 +75,9 @@ export function resolveBank(identity: BankIdentity): NigerianBank | undefined {
   if (byCode) return byCode;
   for (const value of [identity.bankSlug, identity.providerId, identity.bankName]) {
     if (!value) continue;
-    const normalized = normalizeBank(value);
+    const normalized = normalizeBank(value.replace(/\b(plc|limited|ltd)\b/gi, ""));
     const bank = NIGERIAN_BANKS.find(bank => bank.slug === value.toLowerCase() || bank.code === value
-      || normalizeBank(bank.name) === normalized || bank.slug === BANK_ALIASES[normalized]);
+      || normalizeBank(bank.name.replace(/\b(plc|limited|ltd)\b/gi, "")) === normalized || bank.slug === (BANK_ALIASES[normalizeBank(value)] || BANK_ALIASES[normalized]));
     if (bank) return bank;
   }
   return undefined;

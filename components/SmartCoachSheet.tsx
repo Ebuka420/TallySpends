@@ -1,31 +1,45 @@
 import { Ionicons } from "@expo/vector-icons";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
-import type { ScrollViewInstance, TextInputInstance } from "react-native";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { ScrollViewInstance, TextInputInstance } from "react-native";
 import {
-  ActivityIndicator,
-  Keyboard,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
+    ActivityIndicator,
+    Keyboard,
+    KeyboardAvoidingView,
+    Modal,
+    Platform,
+    ScrollView,
+    StyleSheet,
+    Text,
+    TextInput,
+    View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { CoachRequestError, requestCoachReply } from "../src/coach/chat";
-import type { ThemePalette } from "../src/theme";
-import { useAppStore } from "../src/store";
-import { getProfileSnapshot, subscribeProfile } from "../src/profile/repository";
-import { coachQuestionWithContext, newConversation, saveCoachConversation, type CoachConversation } from "../src/coach/history";
-import CoachLibraryPanel from "./CoachLibraryPanel";
-import CoachAttachmentTray from "./CoachAttachmentTray";
 import type { CoachAttachment } from "../src/coach/attachments";
+import { CoachRequestError, requestCoachReply } from "../src/coach/chat";
+import {
+    coachFinancialFacts,
+    coachQuestionWithContext,
+    newConversation,
+    saveCoachConversation,
+    type CoachConversation,
+} from "../src/coach/history";
+import {
+    getFinancialAccountScope,
+    subscribeFinancialAccountScope,
+} from "../src/financialAccountContext";
+import { MotionPressable, MotionReveal } from "../src/motion/Motion";
+import { MOTION } from "../src/motion/tokens";
+import {
+    getProfileSnapshot,
+    subscribeProfile,
+} from "../src/profile/repository";
+import { readStoredSessionTokens } from "../src/security/tokenStorage";
+import { useAppStore } from "../src/store";
+import type { ThemePalette } from "../src/theme";
+import CoachAttachmentTray from "./CoachAttachmentTray";
+import CoachLibraryPanel from "./CoachLibraryPanel";
 type Message = {
   id: string;
   sender: "user" | "coach";
@@ -53,11 +67,17 @@ const prompts = [
     text: "Where should I start with managing my money?",
   },
 ] as const;
-export function SmartCoachSheet(props: Omit<Parameters<typeof AccountCoachSheet>[0], "owner">) {
-  const { scope } = useSyncExternalStore(subscribeProfile, getProfileSnapshot, getProfileSnapshot);
-  return <AccountCoachSheet key={scope || "signed-out"} {...props} owner={scope} />;
+export function SmartCoachSheet(
+  props: Omit<Parameters<typeof AccountCoachSheet>[0], "owner">,
+) {
+  const { scope } = useSyncExternalStore(
+    subscribeProfile,
+    getProfileSnapshot,
+    getProfileSnapshot,
+  );
+  return <AccountCoachSheet {...props} owner={scope} />;
 }
-function AccountCoachSheet({
+export function AccountCoachSheet({
   visible,
   onClose,
   theme,
@@ -70,27 +90,69 @@ function AccountCoachSheet({
   dark: boolean;
   owner: string | null;
 }) {
+  const financialScope = useSyncExternalStore(
+    subscribeFinancialAccountScope,
+    getFinancialAccountScope,
+    getFinancialAccountScope,
+  );
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const appStore = useAppStore();
   const [chat, setChat] = useState<CoachConversation>(newConversation);
   const messages = chat.messages;
-  const setMessages = (change: (previous: Message[]) => Message[]) => setChat(previous => ({ ...previous, updatedAt: new Date().toISOString(), messages: change(previous.messages) }));
+  const setMessages = (change: (previous: Message[]) => Message[]) =>
+    setChat((previous) => ({
+      ...previous,
+      updatedAt: new Date().toISOString(),
+      messages: change(previous.messages),
+    }));
   const [mode, setMode] = useState<"chat" | "history">("chat");
   const [conversationStarted, setConversationStarted] = useState(false);
   const [storageError, setStorageError] = useState<string | null>(null);
   const [storageRevision, setStorageRevision] = useState(0);
+  const ownerRef = useRef(owner);
+  const ownerReady = ownerRef.current === owner;
+  useEffect(() => {
+    if (ownerRef.current === owner) return;
+    request.current?.abort();
+    request.current = null;
+    locked.current = false;
+    ownerRef.current = owner;
+    Keyboard.dismiss();
+    setChat(newConversation());
+    setMode("chat");
+    setConversationStarted(false);
+    setStorageError(null);
+    setStorageRevision(0);
+    setInput("");
+    setAttachments([]);
+    setAttachmentMenu(false);
+    setBusy(false);
+    setFailure(null);
+  }, [owner]);
   useEffect(() => {
     let active = true;
-    if (owner && chat.messages.length) void saveCoachConversation(owner, chat)
-      .then(() => { if (active) setStorageError(null); })
-      .catch(() => { if (active) setStorageError("Couldn't save this conversation on this device. Please retry."); });
-    return () => { active = false; };
-  }, [owner, chat, storageRevision]);
+    if (owner && ownerReady && chat.messages.length)
+      void saveCoachConversation(owner, chat, financialScope)
+        .then(() => {
+          if (active) setStorageError(null);
+        })
+        .catch(() => {
+          if (active)
+            setStorageError(
+              "Couldn't save this conversation on this device. Please retry.",
+            );
+        });
+    return () => {
+      active = false;
+    };
+  }, [owner, ownerReady, chat, storageRevision, financialScope]);
   const [input, setInput] = useState("");
   const [attachments, setAttachments] = useState<CoachAttachment[]>([]);
   const [attachmentMenu, setAttachmentMenu] = useState(false);
-  useEffect(() => { if (!visible || mode !== "chat") setAttachmentMenu(false); }, [visible, mode]);
+  useEffect(() => {
+    if (!visible || mode !== "chat") setAttachmentMenu(false);
+  }, [visible, mode]);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<{
     question: string;
@@ -106,7 +168,8 @@ function AccountCoachSheet({
   const startNewConversation = () => {
     if (busy) return;
     setChat(newConversation());
-    setAttachments([]); setAttachmentMenu(false);
+    setAttachments([]);
+    setAttachmentMenu(false);
     setConversationStarted(true);
     setInput("");
     setFailure(null);
@@ -115,16 +178,26 @@ function AccountCoachSheet({
   };
   const returnToCoachHome = () => {
     setChat(newConversation());
-    setAttachments([]); setAttachmentMenu(false);
+    setAttachments([]);
+    setAttachmentMenu(false);
     setConversationStarted(false);
     setInput("");
     setFailure(null);
     setMode("chat");
   };
   const handleBack = () => {
-    if (mode === "history") { returnToCoachHome(); return; }
-    if (messages.length) { setMode("history"); return; }
-    if (conversationStarted) { returnToCoachHome(); return; }
+    if (mode === "history") {
+      returnToCoachHome();
+      return;
+    }
+    if (messages.length) {
+      setMode("history");
+      return;
+    }
+    if (conversationStarted) {
+      returnToCoachHome();
+      return;
+    }
     onClose();
   };
   useEffect(
@@ -135,7 +208,14 @@ function AccountCoachSheet({
   );
   const send = async (retry?: string) => {
     const question = (retry ?? input).trim();
-    if (!question || locked.current || !owner || attachments.length || attachmentMenu) return;
+    if (
+      !question ||
+      locked.current ||
+      !owner ||
+      attachments.length ||
+      attachmentMenu
+    )
+      return;
     locked.current = true;
     setBusy(true);
     setFailure(null);
@@ -160,23 +240,40 @@ function AccountCoachSheet({
       if (session.scope !== owner) return;
       // Prefer the persisted/current app credentials. The profile snapshot can
       // briefly lag after another authenticated request rotates the tokens.
-      const storedTokens = await AsyncStorage.multiGet(["ts_access_token", "ts_refresh_token"]);
+      const storedTokens = await readStoredSessionTokens();
       if (getProfileSnapshot().scope !== owner) return;
-      const token = storedTokens[0]?.[1] || appStore.token || session.token;
-      const refreshToken = storedTokens[1]?.[1] || appStore.refreshToken || session.refreshToken;
+      const token = storedTokens?.token || appStore.token || session.token;
+      const refreshToken =
+        storedTokens?.refreshToken ||
+        appStore.refreshToken ||
+        session.refreshToken;
       const answer = await requestCoachReply(
-        coachQuestionWithContext(question, [], retry ? messages.slice(0, -1) : messages),
+        coachQuestionWithContext(
+          question,
+          coachFinancialFacts(
+            owner,
+            appStore.budgetWallet,
+            appStore.transactions,
+            appStore.transactionFeedError,
+            financialScope,
+          ),
+          retry ? messages.slice(0, -1) : messages,
+        ),
         token,
         controller.signal,
         fetch,
         {
           refreshToken,
           saveTokens: async (accessToken, nextRefreshToken) => {
-            if (getProfileSnapshot().scope !== owner) throw new Error("Account changed");
+            if (getProfileSnapshot().scope !== owner)
+              throw new Error("Account changed");
             // Update the shared authenticated store as well as persistence so
             // every feature sees the rotated access and refresh tokens.
-            await appStore.login(accessToken, nextRefreshToken, undefined, { activate: false });
-            if (getProfileSnapshot().scope !== owner) throw new Error("Account changed");
+            await appStore.login(accessToken, nextRefreshToken, undefined, {
+              activate: false,
+            });
+            if (getProfileSnapshot().scope !== owner)
+              throw new Error("Account changed");
           },
         },
       );
@@ -194,7 +291,10 @@ function AccountCoachSheet({
       if (getProfileSnapshot().scope !== owner) return;
       setFailure({
         question,
-        requiresSignIn: !controller.signal.aborted && error instanceof CoachRequestError && error.requiresSignIn,
+        requiresSignIn:
+          !controller.signal.aborted &&
+          error instanceof CoachRequestError &&
+          error.requiresSignIn,
         message: controller.signal.aborted
           ? "That reply took too long. Your question is saved here—try again when you're ready."
           : error instanceof CoachRequestError
@@ -203,9 +303,11 @@ function AccountCoachSheet({
       });
     } finally {
       clearTimeout(timeout);
-      request.current = null;
-      locked.current = false;
-      setBusy(false);
+      if (request.current === controller) {
+        request.current = null;
+        locked.current = false;
+        setBusy(false);
+      }
     }
   };
   const starter = (text: string) => {
@@ -215,13 +317,13 @@ function AccountCoachSheet({
   };
   return (
     <Modal
-      visible={visible}
+      visible={visible && ownerReady}
       transparent
-      animationType="slide"
+      animationType="none"
       onRequestClose={handleBack}
     >
-      <View style={s.overlay}>
-        <Pressable
+      <MotionReveal visible={visible} distance={0} style={s.overlay}>
+        <MotionPressable
           accessibilityLabel="Close Smart Coach"
           onPress={onClose}
           style={StyleSheet.absoluteFill}
@@ -236,12 +338,15 @@ function AccountCoachSheet({
           ]}
           pointerEvents="box-none"
         >
-          <View
+          <MotionReveal
+            visible={visible}
+            distance={MOTION.distance.sheet}
             accessibilityViewIsModal
             style={[
               s.sheet,
               {
                 backgroundColor: theme.background,
+                paddingTop: insets.top,
                 paddingBottom: Math.max(12, insets.bottom),
               },
             ]}
@@ -262,16 +367,28 @@ function AccountCoachSheet({
                 },
               ]}
             >
-              {mode === "chat" && (messages.length > 0 || conversationStarted) && (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={messages.length ? "Back to chat history" : "Back to coach home"}
-                  onPress={handleBack}
-                  style={[s.close, { backgroundColor: theme.surfaceSoft, marginRight: 8 }]}
-                >
-                  <Ionicons name="chevron-back" size={21} color={theme.textPrimary} />
-                </Pressable>
-              )}
+              {mode === "chat" &&
+                (messages.length > 0 || conversationStarted) && (
+                  <MotionPressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      messages.length
+                        ? "Back to chat history"
+                        : "Back to coach home"
+                    }
+                    onPress={handleBack}
+                    style={[
+                      s.close,
+                      { backgroundColor: theme.surfaceSoft, marginRight: 8 },
+                    ]}
+                  >
+                    <Ionicons
+                      name="chevron-back"
+                      size={21}
+                      color={theme.textPrimary}
+                    />
+                  </MotionPressable>
+                )}
               <View
                 style={[
                   s.avatar,
@@ -308,18 +425,26 @@ function AccountCoachSheet({
                   A little clarity for your money
                 </Text>
               </View>
-              {mode === "chat" && (messages.length > 0 || conversationStarted) && (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Start a new conversation"
-                  disabled={busy}
-                  onPress={startNewConversation}
-                  style={[s.close, { backgroundColor: theme.surfaceSoft, marginRight: 8, opacity: busy ? 0.5 : 1 }]}
-                >
-                  <Ionicons name="add" size={22} color={theme.accent} />
-                </Pressable>
-              )}
-              <Pressable
+              {mode === "chat" &&
+                (messages.length > 0 || conversationStarted) && (
+                  <MotionPressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Start a new conversation"
+                    disabled={busy}
+                    onPress={startNewConversation}
+                    style={[
+                      s.close,
+                      {
+                        backgroundColor: theme.surfaceSoft,
+                        marginRight: 8,
+                        opacity: busy ? 0.5 : 1,
+                      },
+                    ]}
+                  >
+                    <Ionicons name="add" size={22} color={theme.accent} />
+                  </MotionPressable>
+                )}
+              <MotionPressable
                 accessibilityRole="button"
                 accessibilityLabel="Close Smart Coach"
                 onPress={onClose}
@@ -331,7 +456,7 @@ function AccountCoachSheet({
                 ]}
               >
                 <Ionicons name="close" size={21} color={theme.textPrimary} />
-              </Pressable>
+              </MotionPressable>
             </View>
             <ScrollView
               ref={feed}
@@ -355,277 +480,366 @@ function AccountCoachSheet({
                   });
               }}
             >
-              {mode !== "chat" ? <CoachLibraryPanel key={`${owner}-${mode}`} owner={owner} theme={theme} busy={busy}
-                activeId={chat.id} backLabel="Back to coach home"
-                onBack={returnToCoachHome}
-                onOpen={saved => { setChat(saved); setAttachments([]); setAttachmentMenu(false); setConversationStarted(true); setInput(""); setFailure(null); setMode("chat"); }}
-                onNew={startNewConversation} /> : <>
-              {storageError && <View><Text accessibilityLiveRegion="polite" style={{ color: theme.textSecondary }}>{storageError}</Text>
-                <Pressable accessibilityRole="button" onPress={() => setStorageRevision(value => value + 1)}><Text style={{ color: theme.accent }}>Retry saving/loading</Text></Pressable></View>}
-              {!owner && <Text style={{ color: theme.textSecondary }}>Sign in to use Smart Coach and your saved conversations.</Text>}
-              {!messages.length && !conversationStarted ? (
+              {mode !== "chat" ? (
+                <CoachLibraryPanel
+                  key={`${owner}-${financialScope.kind}-${financialScope.id}-${mode}`}
+                  owner={owner}
+                  theme={theme}
+                  busy={busy}
+                  activeId={chat.id}
+                  backLabel="Back to coach home"
+                  onBack={returnToCoachHome}
+                  onOpen={(saved) => {
+                    setChat(saved);
+                    setAttachments([]);
+                    setAttachmentMenu(false);
+                    setConversationStarted(true);
+                    setInput("");
+                    setFailure(null);
+                    setMode("chat");
+                  }}
+                  onNew={startNewConversation}
+                />
+              ) : (
                 <>
-                  <View style={s.welcome}>
-                    <View
-                      style={[
-                        s.welcomeIcon,
-                        {
-                          backgroundColor: theme.accentSoft,
-                        },
-                      ]}
-                    >
-                      <Ionicons
-                        name="sparkles-outline"
-                        size={34}
-                        color={theme.accent}
-                      />
-                    </View>
-                    <Text
-                      style={[
-                        s.eyebrow,
-                        {
-                          color: theme.accent,
-                        },
-                      ]}
-                    >
-                      YOUR MONEY, A LITTLE CLEARER
-                    </Text>
-                    <Text
-                      style={[
-                        s.hero,
-                        {
-                          color: theme.textPrimary,
-                        },
-                      ]}
-                    >
-                      Let's figure it out,{"\n"}one step at a time.
-                    </Text>
-                    <Text
-                      style={[
-                        s.intro,
-                        {
-                          color: theme.textSecondary,
-                        },
-                      ]}
-                    >
-                      Talk through a budget, build a saving habit,{"\n"}or start
-                      with what's on your mind.
-                    </Text>
-                  </View>
-                  <Text
-                    style={[
-                      s.promptLabel,
-                      {
-                        color: theme.textSecondary,
-                      },
-                    ]}
-                  >
-                    A GOOD PLACE TO START
-                  </Text>
-                  <View style={s.prompts}>
-                    {prompts.map((prompt) => (
-                      <Pressable
-                        key={prompt.title}
+                  {storageError && (
+                    <View>
+                      <Text
+                        accessibilityLiveRegion="polite"
+                        style={{ color: theme.textSecondary }}
+                      >
+                        {storageError}
+                      </Text>
+                      <MotionPressable
                         accessibilityRole="button"
-                        accessibilityLabel={prompt.title}
-                        onPress={() => starter(prompt.text)}
-                        style={({ pressed }) => [
+                        onPress={() => setStorageRevision((value) => value + 1)}
+                      >
+                        <Text style={{ color: theme.accent }}>
+                          Retry saving/loading
+                        </Text>
+                      </MotionPressable>
+                    </View>
+                  )}
+                  {!owner && (
+                    <Text style={{ color: theme.textSecondary }}>
+                      Sign in to use Smart Coach and your saved conversations.
+                    </Text>
+                  )}
+                  {!messages.length && !conversationStarted ? (
+                    <>
+                      <View style={s.welcome}>
+                        <View
+                          style={[
+                            s.welcomeIcon,
+                            {
+                              backgroundColor: theme.accentSoft,
+                            },
+                          ]}
+                        >
+                          <Ionicons
+                            name="sparkles-outline"
+                            size={34}
+                            color={theme.accent}
+                          />
+                        </View>
+                        <Text
+                          style={[
+                            s.eyebrow,
+                            {
+                              color: theme.accent,
+                            },
+                          ]}
+                        >
+                          YOUR MONEY, A LITTLE CLEARER
+                        </Text>
+                        <Text
+                          style={[
+                            s.hero,
+                            {
+                              color: theme.textPrimary,
+                            },
+                          ]}
+                        >
+                          Let's figure it out,{"\n"}one step at a time.
+                        </Text>
+                        <Text
+                          style={[
+                            s.intro,
+                            {
+                              color: theme.textSecondary,
+                            },
+                          ]}
+                        >
+                          Talk through a budget, build a saving habit,{"\n"}or
+                          start with what's on your mind.
+                        </Text>
+                      </View>
+                      <Text
+                        style={[
+                          s.promptLabel,
+                          {
+                            color: theme.textSecondary,
+                          },
+                        ]}
+                      >
+                        A GOOD PLACE TO START
+                      </Text>
+                      <View style={s.prompts}>
+                        {prompts.map((prompt) => (
+                          <MotionPressable
+                            key={prompt.title}
+                            accessibilityRole="button"
+                            accessibilityLabel={prompt.title}
+                            onPress={() => starter(prompt.text)}
+                            style={({ pressed }) => [
+                              s.prompt,
+                              {
+                                backgroundColor: pressed
+                                  ? theme.accentSoft
+                                  : theme.surface,
+                                borderColor: theme.border,
+                              },
+                            ]}
+                          >
+                            <Ionicons
+                              name={prompt.icon}
+                              size={22}
+                              color={theme.accent}
+                            />
+                            <Text
+                              style={[
+                                s.promptTitle,
+                                {
+                                  color: theme.textPrimary,
+                                },
+                              ]}
+                            >
+                              {prompt.title}
+                            </Text>
+                            <Ionicons
+                              name="arrow-up-outline"
+                              size={16}
+                              color={theme.accentSecondary}
+                              style={{
+                                alignSelf: "flex-end",
+                                transform: [
+                                  {
+                                    rotate: "45deg",
+                                  },
+                                ],
+                              }}
+                            />
+                          </MotionPressable>
+                        ))}
+                      </View>
+                      <Text
+                        style={[s.promptLabel, { color: theme.textSecondary }]}
+                      >
+                        CHAT HISTORY
+                      </Text>
+                      <MotionPressable
+                        accessibilityRole="button"
+                        onPress={() => setMode("history")}
+                        style={[
                           s.prompt,
                           {
-                            backgroundColor: pressed
-                              ? theme.accentSoft
-                              : theme.surface,
+                            width: "100%",
+                            backgroundColor: theme.surface,
                             borderColor: theme.border,
                           },
                         ]}
                       >
                         <Ionicons
-                          name={prompt.icon}
+                          name="time-outline"
                           size={22}
                           color={theme.accent}
                         />
                         <Text
-                          style={[
-                            s.promptTitle,
-                            {
-                              color: theme.textPrimary,
-                            },
-                          ]}
+                          style={[s.promptTitle, { color: theme.textPrimary }]}
                         >
-                          {prompt.title}
+                          Go through past conversations
                         </Text>
-                        <Ionicons
-                          name="arrow-up-outline"
-                          size={16}
-                          color={theme.accentSecondary}
-                          style={{
-                            alignSelf: "flex-end",
-                            transform: [
-                              {
-                                rotate: "45deg",
-                              },
-                            ],
-                          }}
-                        />
-                      </Pressable>
-                    ))}
-                  </View>
-                  <Text style={[s.promptLabel, { color: theme.textSecondary }]}>CHAT HISTORY</Text>
-                  <Pressable accessibilityRole="button" onPress={() => setMode("history")} style={[s.prompt, { width: "100%", backgroundColor: theme.surface, borderColor: theme.border }]}>
-                    <Ionicons name="time-outline" size={22} color={theme.accent} />
-                    <Text style={[s.promptTitle, { color: theme.textPrimary }]}>Go through past conversations</Text>
-                  </Pressable>
-                </>
-              ) : (
-                <>
-                  {!messages.length ? <View style={[s.welcome, { paddingTop: 24 }]}>
-                    <View style={[s.welcomeIcon, { backgroundColor: theme.accentSoft }]}><Ionicons name="chatbubble-ellipses-outline" size={30} color={theme.accent} /></View>
-                    <Text style={[s.eyebrow, { color: theme.accent }]}>NEW CONVERSATION</Text>
-                    <Text style={[s.hero, { color: theme.textPrimary }]}>What would you like to work through?</Text>
-                    <Text style={[s.intro, { color: theme.textSecondary }]}>Type below to start. Your conversation will appear in chat history.</Text>
-                  </View> : <Text
-                    style={[
-                      s.conversationLabel,
-                      {
-                        color: theme.textSecondary,
-                      },
-                    ]}
-                  >
-                    YOUR CONVERSATION
-                  </Text>}
-                  {messages.map((message) =>
-                    message.sender === "user" ? (
-                      <View
-                        key={message.id}
-                        style={[
-                          s.userMessage,
-                          {
-                            backgroundColor: theme.accent,
-                          },
-                        ]}
-                      >
-                        <Text
-                          selectable
-                          style={[
-                            s.messageText,
-                            {
-                              color: onAccent,
-                            },
-                          ]}
-                        >
-                          {message.text}
-                        </Text>
-                      </View>
-                    ) : (
-                      <View key={message.id} style={s.coachMessage}>
-                        <View style={s.coachLabel}>
-                          <Ionicons
-                            name="sparkles"
-                            size={13}
-                            color={theme.accent}
-                          />
-                          <Text
-                            style={{
-                              color: theme.accent,
-                              fontSize: 10,
-                              fontWeight: "700",
-                              letterSpacing: 0.8,
-                            }}
+                      </MotionPressable>
+                    </>
+                  ) : (
+                    <>
+                      {!messages.length ? (
+                        <View style={[s.welcome, { paddingTop: 24 }]}>
+                          <View
+                            style={[
+                              s.welcomeIcon,
+                              { backgroundColor: theme.accentSoft },
+                            ]}
                           >
-                            SMART COACH
+                            <Ionicons
+                              name="chatbubble-ellipses-outline"
+                              size={30}
+                              color={theme.accent}
+                            />
+                          </View>
+                          <Text style={[s.eyebrow, { color: theme.accent }]}>
+                            NEW CONVERSATION
+                          </Text>
+                          <Text style={[s.hero, { color: theme.textPrimary }]}>
+                            What would you like to work through?
+                          </Text>
+                          <Text
+                            style={[s.intro, { color: theme.textSecondary }]}
+                          >
+                            Type below to start. Your conversation will appear
+                            in chat history.
                           </Text>
                         </View>
+                      ) : (
                         <Text
-                          selectable
                           style={[
-                            s.messageText,
+                            s.conversationLabel,
                             {
-                              color: theme.textPrimary,
+                              color: theme.textSecondary,
                             },
                           ]}
                         >
-                          {message.text}
+                          YOUR CONVERSATION
                         </Text>
-                      </View>
-                    ),
+                      )}
+                      {messages.map((message) =>
+                        message.sender === "user" ? (
+                          <View
+                            key={message.id}
+                            style={[
+                              s.userMessage,
+                              {
+                                backgroundColor: theme.accent,
+                              },
+                            ]}
+                          >
+                            <Text
+                              selectable
+                              style={[
+                                s.messageText,
+                                {
+                                  color: onAccent,
+                                },
+                              ]}
+                            >
+                              {message.text}
+                            </Text>
+                          </View>
+                        ) : (
+                          <View key={message.id} style={s.coachMessage}>
+                            <View style={s.coachLabel}>
+                              <Ionicons
+                                name="sparkles"
+                                size={13}
+                                color={theme.accent}
+                              />
+                              <Text
+                                style={{
+                                  color: theme.accent,
+                                  fontSize: 10,
+                                  fontWeight: "700",
+                                  letterSpacing: 0.8,
+                                }}
+                              >
+                                SMART COACH
+                              </Text>
+                            </View>
+                            <Text
+                              selectable
+                              style={[
+                                s.messageText,
+                                {
+                                  color: theme.textPrimary,
+                                },
+                              ]}
+                            >
+                              {message.text}
+                            </Text>
+                          </View>
+                        ),
+                      )}
+                    </>
+                  )}
+                  {busy && (
+                    <View
+                      accessibilityLiveRegion="polite"
+                      style={[
+                        s.thinking,
+                        {
+                          backgroundColor: theme.surfaceSoft,
+                        },
+                      ]}
+                    >
+                      <ActivityIndicator size="small" color={theme.accent} />
+                      <Text
+                        style={{
+                          color: theme.textSecondary,
+                          fontSize: 12,
+                        }}
+                      >
+                        Thinking it through…
+                      </Text>
+                    </View>
+                  )}
+                  {failure && (
+                    <View
+                      accessibilityLiveRegion="polite"
+                      style={[
+                        s.error,
+                        {
+                          backgroundColor: theme.surface,
+                          borderColor: theme.border,
+                        },
+                      ]}
+                    >
+                      <Ionicons
+                        name="cloud-offline-outline"
+                        size={22}
+                        color={theme.textSecondary}
+                      />
+                      <Text
+                        style={{
+                          color: theme.textSecondary,
+                          flex: 1,
+                          fontSize: 12,
+                          lineHeight: 19,
+                        }}
+                      >
+                        {failure.message}
+                      </Text>
+                      <MotionPressable
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                          failure.requiresSignIn
+                            ? "Sign in to Smart Coach"
+                            : "Retry last question"
+                        }
+                        onPress={() => {
+                          if (failure.requiresSignIn) {
+                            onClose();
+                            router.push("/auth");
+                          } else {
+                            send(failure.question);
+                          }
+                        }}
+                        style={{
+                          padding: 8,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: theme.accent,
+                            fontWeight: "700",
+                            fontSize: 12,
+                          }}
+                        >
+                          {failure.requiresSignIn ? "Sign in" : "Retry"}
+                        </Text>
+                      </MotionPressable>
+                    </View>
                   )}
                 </>
               )}
-              {busy && (
-                <View
-                  accessibilityLiveRegion="polite"
-                  style={[
-                    s.thinking,
-                    {
-                      backgroundColor: theme.surfaceSoft,
-                    },
-                  ]}
-                >
-                  <ActivityIndicator size="small" color={theme.accent} />
-                  <Text
-                    style={{
-                      color: theme.textSecondary,
-                      fontSize: 12,
-                    }}
-                  >
-                    Thinking it through…
-                  </Text>
-                </View>
-              )}
-              {failure && (
-                <View
-                  accessibilityLiveRegion="polite"
-                  style={[
-                    s.error,
-                    {
-                      backgroundColor: theme.surface,
-                      borderColor: theme.border,
-                    },
-                  ]}
-                >
-                  <Ionicons
-                    name="cloud-offline-outline"
-                    size={22}
-                    color={theme.textSecondary}
-                  />
-                  <Text
-                    style={{
-                      color: theme.textSecondary,
-                      flex: 1,
-                      fontSize: 12,
-                      lineHeight: 19,
-                    }}
-                  >
-                    {failure.message}
-                  </Text>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={failure.requiresSignIn ? "Sign in to Smart Coach" : "Retry last question"}
-                    onPress={() => {
-                      if (failure.requiresSignIn) {
-                        onClose();
-                        router.push("/auth");
-                      } else {
-                        send(failure.question);
-                      }
-                    }}
-                    style={{
-                      padding: 8,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: theme.accent,
-                        fontWeight: "700",
-                        fontSize: 12,
-                      }}
-                    >
-                      {failure.requiresSignIn ? "Sign in" : "Retry"}
-                    </Text>
-                  </Pressable>
-                </View>
-              )}
-              </>}
             </ScrollView>
             <View
               style={[
@@ -651,7 +865,7 @@ function AccountCoachSheet({
                     "Give me an example",
                     "What should I do first?",
                   ].map((text) => (
-                    <Pressable
+                    <MotionPressable
                       key={text}
                       accessibilityRole="button"
                       onPress={() => starter(text)}
@@ -670,12 +884,19 @@ function AccountCoachSheet({
                       >
                         {text}
                       </Text>
-                    </Pressable>
+                    </MotionPressable>
                   ))}
                 </ScrollView>
               )}
-              <CoachAttachmentTray key={chat.id} files={attachments} onChange={setAttachments} open={attachmentMenu}
-                onClose={() => setAttachmentMenu(false)} active={visible && mode === "chat" && attachmentMenu} theme={theme} />
+              <CoachAttachmentTray
+                key={chat.id}
+                files={attachments}
+                onChange={setAttachments}
+                open={attachmentMenu}
+                onClose={() => setAttachmentMenu(false)}
+                active={visible && mode === "chat" && attachmentMenu}
+                theme={theme}
+              />
               <View
                 style={[
                   s.composer,
@@ -685,12 +906,32 @@ function AccountCoachSheet({
                   },
                 ]}
               >
-                <Pressable accessibilityRole="button" accessibilityLabel="Add attachments"
-                  accessibilityState={{ expanded: attachmentMenu, disabled: busy || !owner }} disabled={busy || !owner}
-                  onPress={() => { Keyboard.dismiss(); setAttachmentMenu(value => !value); }}
-                  style={{ width: 40, height: 40, alignItems: "center", justifyContent: "center", opacity: busy || !owner ? .4 : 1 }}>
-                  <Ionicons name={attachmentMenu ? "close" : "add"} size={26} color={theme.textPrimary} />
-                </Pressable>
+                <MotionPressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Add attachments"
+                  accessibilityState={{
+                    expanded: attachmentMenu,
+                    disabled: busy || !owner,
+                  }}
+                  disabled={busy || !owner}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    setAttachmentMenu((value) => !value);
+                  }}
+                  style={{
+                    width: 40,
+                    height: 40,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    opacity: busy || !owner ? 0.4 : 1,
+                  }}
+                >
+                  <Ionicons
+                    name={attachmentMenu ? "close" : "add"}
+                    size={26}
+                    color={theme.textPrimary}
+                  />
+                </MotionPressable>
                 <TextInput
                   ref={composer}
                   accessibilityLabel="Message Smart Coach"
@@ -707,24 +948,42 @@ function AccountCoachSheet({
                     },
                   ]}
                 />
-                <Pressable
+                <MotionPressable
                   accessibilityRole="button"
                   accessibilityLabel="Send message"
                   accessibilityState={{
-                    disabled: busy || !input.trim() || !owner || !!attachments.length || attachmentMenu,
+                    disabled:
+                      busy ||
+                      !input.trim() ||
+                      !owner ||
+                      !!attachments.length ||
+                      attachmentMenu,
                   }}
-                  disabled={busy || !input.trim() || !owner || !!attachments.length || attachmentMenu}
+                  disabled={
+                    busy ||
+                    !input.trim() ||
+                    !owner ||
+                    !!attachments.length ||
+                    attachmentMenu
+                  }
                   onPress={() => send()}
                   style={[
                     s.send,
                     {
                       backgroundColor: theme.accent,
-                      opacity: busy || !input.trim() || !owner || attachments.length || attachmentMenu ? 0.4 : 1,
+                      opacity:
+                        busy ||
+                        !input.trim() ||
+                        !owner ||
+                        attachments.length ||
+                        attachmentMenu
+                          ? 0.4
+                          : 1,
                     },
                   ]}
                 >
                   <Ionicons name="arrow-up" size={22} color={onAccent} />
-                </Pressable>
+                </MotionPressable>
               </View>
               <Text
                 style={[
@@ -737,9 +996,9 @@ function AccountCoachSheet({
                 Your space for everyday money questions.
               </Text>
             </View>
-          </View>
+          </MotionReveal>
         </KeyboardAvoidingView>
-      </View>
+      </MotionReveal>
     </Modal>
   );
 }
@@ -947,4 +1206,3 @@ const s = StyleSheet.create({
     lineHeight: 14,
   },
 });
-

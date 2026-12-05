@@ -82,6 +82,7 @@ const signal = new AbortController().signal;
   assert.equal(JSON.parse(calls[0].options.body).suggestions, draft.suggestions);
   assert.deepEqual(savedTokens, [["new-access", "new-refresh"]]);
   for (const status of [400, 401, 404, 422, 429, 500, 503]) {
+    await require("../session.ts").beginSession();
     await assert.rejects(submitFeedback(payload, session, "request-1", signal,
       async () => new Response(null, { status }), true));
   }

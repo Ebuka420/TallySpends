@@ -1,12 +1,15 @@
+import { parseDateKey } from "../src/dates/selection";
+import { ScrollingDateRange } from "../components/ScrollingDatePicker";
+import BackButton from "../components/BackButton";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { useThemeTokens } from "../src/ThemeExperience";
 import { Ionicons } from "@expo/vector-icons";
-import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import React, { useCallback, useMemo, useState } from "react";
 import {
   Dimensions,
   LayoutAnimation,
   Platform,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -18,11 +21,12 @@ import Svg, { Circle, Path } from "react-native-svg";
 import { spendingSummary } from "../src/insights/summary";
 import { money } from "../src/budget/ledger";
 import { useAppStore } from "../src/store";
-import { getThemePalette } from "../src/theme";
+import type { ThemePalette } from "../src/theme";
 import { useWallet } from "../src/wallet/hooks";
 import { useDashboardAccounts } from "../src/banking/useDashboardAccounts";
 import { dashboardActivity } from "../src/banking/dashboard";
 import { OVERVIEW_ID } from "../src/banking/carousel";
+import { ALL_ACCOUNTS, bankAccountScope, setFinancialAccountScope, WALLET_ACCOUNT } from "../src/financialAccountContext";
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
 // Match the smooth expand/collapse behaviour used in Customer Service.
@@ -35,9 +39,11 @@ if (
 }
 
 export default function InsightsScreen() {
-  const router = useRouter();
-  const { accountId: routeAccountId } = useLocalSearchParams<{ accountId?: string }>();
+  const { accountId: routeAccountId, startDate: routeStart, endDate: routeEnd } = useLocalSearchParams<{ accountId?: string; startDate?: string; endDate?: string }>();
   const accountId = typeof routeAccountId === 'string' ? routeAccountId : null;
+  React.useEffect(() => {
+    setFinancialAccountScope(accountId === OVERVIEW_ID ? WALLET_ACCOUNT : accountId ? bankAccountScope(accountId) : ALL_ACCOUNTS);
+  }, [accountId]);
   const store = useAppStore();
   const { transactions, transactionFeedState, transactionFeedError, refreshTransactions } = store;
   const wallet = useWallet();
@@ -57,16 +63,21 @@ export default function InsightsScreen() {
   useFocusEffect(useCallback(() => { if (!accountId) void refreshTransactions(false).catch(() => {}); }, [accountId, refreshTransactions]));
 
   const theme = useThemeTokens();
+  const styles = useMemo(() => getStyles(theme), [theme]);
   const [activeTab, setActiveTab] = useState<"week" | "month" | "custom">(
     "month",
   );
 
   // --- CALENDAR DATE PICKER STATES ---
-  const [currentCalendarDate, setCurrentCalendarDate] = useState(
-    new Date(new Date().getFullYear(), new Date().getMonth(), 1),
-  );
   const [startDate, setStartDate] = useState<Date | null>(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [endDate, setEndDate] = useState<Date | null>(new Date());
+
+  React.useEffect(() => {
+    const start = parseDateKey(routeStart), end = parseDateKey(routeEnd);
+    if (start && end && start <= end) {
+      setStartDate(start); setEndDate(end); setActiveTab("custom");
+    }
+  }, [routeStart, routeEnd]);
 
   // Expanded tips state
   const [expandedTipId, setExpandedTipId] = useState<string | null>(null);
@@ -85,54 +96,6 @@ export default function InsightsScreen() {
   const heatMapBlocks = data.buckets.map(bucket => !bucket.amount ? theme.surfaceSoft : bucket.amount / data.max > .5 ? theme.accent : theme.accentSoft);
   const largest = [...data.expenses].sort((a,b) => b.kobo - a.kobo)[0];
 
-  // --- CALENDAR UTILITIES ---
-  const handleDatePress = (date: Date) => {
-    if (!startDate || (startDate && endDate)) {
-      setStartDate(date);
-      setEndDate(null);
-    } else if (startDate && !endDate) {
-      if (date < startDate) {
-        setStartDate(date);
-      } else {
-        setEndDate(date);
-      }
-    }
-  };
-
-  const changeMonth = (direction: "prev" | "next") => {
-    const nextMonth = new Date(
-      currentCalendarDate.getFullYear(),
-      currentCalendarDate.getMonth() + (direction === "next" ? 1 : -1),
-      1,
-    );
-    setCurrentCalendarDate(nextMonth);
-  };
-
-  const calendarGridDays = useMemo(() => {
-    const year = currentCalendarDate.getFullYear();
-    const month = currentCalendarDate.getMonth();
-
-    const firstDayIndex = new Date(year, month, 1).getDay();
-    const totalDays = new Date(year, month + 1, 0).getDate();
-
-    const daysArray: (Date | null)[] = [];
-
-    for (let i = 0; i < firstDayIndex; i++) {
-      daysArray.push(null);
-    }
-
-    for (let day = 1; day <= totalDays; day++) {
-      daysArray.push(new Date(year, month, day));
-    }
-
-    return daysArray;
-  }, [currentCalendarDate]);
-
-  const monthYearHeaderLabel = currentCalendarDate.toLocaleDateString("en-US", {
-    month: "long",
-    year: "numeric",
-  });
-
   return (
     <SafeAreaView
       style={[styles.container, { backgroundColor: theme.background }]}
@@ -144,13 +107,7 @@ export default function InsightsScreen() {
           { backgroundColor: theme.surface, borderColor: theme.border },
         ]}
       >
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={() => router.back()}
-          activeOpacity={0.7}
-        >
-          <Ionicons name="chevron-back" size={24} color={theme.accent} />
-        </TouchableOpacity>
+        <BackButton color={theme.textPrimary} />
         <Text style={styles.headerTitle}>Insights</Text>
         <View style={styles.headerRightPlaceholder} />
       </View>
@@ -218,7 +175,7 @@ export default function InsightsScreen() {
             <Ionicons
               name="calendar-outline"
               size={13}
-              color={activeTab === "custom" ? "#FFFFFF" : "#534B52"}
+              color={activeTab === "custom" ? theme.onAccent : theme.textSecondary}
             />
           </TouchableOpacity>
         </View>
@@ -268,7 +225,7 @@ export default function InsightsScreen() {
                 <View
                   style={[
                     styles.badgeIconCircle,
-                    { backgroundColor: "#E8F8F5" },
+                    { backgroundColor: theme.surfaceSoft },
                   ]}
                 >
                   <Ionicons name="trending-up" size={12} color={theme.success} />
@@ -295,13 +252,13 @@ export default function InsightsScreen() {
                 <View
                   style={[
                     styles.badgeIconCircle,
-                    { backgroundColor: "#F4F6F6" },
+                    { backgroundColor: theme.surfaceSoft },
                   ]}
                 >
                   <Ionicons
                     name="shield-checkmark-outline"
                     size={12}
-                    color="#534B52"
+                    color={theme.textSecondary}
                   />
                 </View>
                 <Text style={styles.heroInlineBadgeText}>
@@ -323,87 +280,14 @@ export default function InsightsScreen() {
               <Ionicons
                 name="chevron-forward"
                 size={12}
-                color="#534B52"
+                color={theme.textSecondary}
                 style={{ marginLeft: "auto" }}
               />
             </View>
           </View>
         ) : (
-          /* --- CUSTOM CALENDAR RANGE PICKER CARD --- */
-          <View
-            style={[
-              styles.calendarCard,
-              { backgroundColor: theme.surface, borderColor: theme.border },
-            ]}
-          >
-            <View style={styles.calendarNavbar}>
-              <TouchableOpacity onPress={() => changeMonth("prev")}>
-                <Ionicons name="chevron-back" size={20} color={theme.accent} />
-              </TouchableOpacity>
-              <Text style={styles.calendarMonthTitle}>
-                {monthYearHeaderLabel}
-              </Text>
-              <TouchableOpacity onPress={() => changeMonth("next")}>
-                <Ionicons name="chevron-forward" size={20} color={theme.accent} />
-              </TouchableOpacity>
-            </View>
-
-            {/* Weekday Strip Headers */}
-            <View style={styles.calendarWeekdaysRow}>
-              {["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map((day, index) => (
-                <Text key={index} style={styles.calendarWeekdayLabel}>
-                  {day}
-                </Text>
-              ))}
-            </View>
-
-            {/* Calendar Numbers Grid */}
-            <View style={styles.calendarDaysGrid}>
-              {calendarGridDays.map((dateItem, idx) => {
-                if (!dateItem) {
-                  return (
-                    <View
-                      key={`empty-${idx}`}
-                      style={styles.calendarDayCellEmpty}
-                    />
-                  );
-                }
-
-                const isStart =
-                  startDate &&
-                  dateItem.toDateString() === startDate.toDateString();
-                const isEnd =
-                  endDate && dateItem.toDateString() === endDate.toDateString();
-                const isInRange =
-                  startDate &&
-                  endDate &&
-                  dateItem > startDate &&
-                  dateItem < endDate;
-
-                return (
-                  <TouchableOpacity
-                    key={dateItem.toISOString()}
-                    onPress={() => handleDatePress(dateItem)}
-                    style={[
-                      styles.calendarDayCell,
-                      isStart && styles.calendarDayCellStart,
-                      isEnd && styles.calendarDayCellEnd,
-                      isInRange && styles.calendarDayCellInRange,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.calendarDayText,
-                        (isStart || isEnd) && styles.calendarDayTextActive,
-                      ]}
-                    >
-                      {dateItem.getDate()}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </View>
+          <ScrollingDateRange start={startDate ?? new Date()} end={endDate ?? startDate ?? new Date()} theme={theme}
+            onChange={(start, end) => { setStartDate(start); setEndDate(end); }} />
         )}
 
         {/* --- EXPENSE CATEGORIES SUMMARY LINES --- */}
@@ -530,10 +414,10 @@ export default function InsightsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const getStyles = (theme: ThemePalette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#FAFAFA",
+    backgroundColor: theme.background,
   },
   header: {
     height: 56,
@@ -542,16 +426,16 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     paddingHorizontal: 16,
     borderBottomWidth: 1,
-    borderColor: "#F0F0F2",
-    backgroundColor: "#FFFFFF",
+    borderColor: theme.border,
+    backgroundColor: theme.surface,
   },
   backButton: {
     padding: 4,
   },
-  headerTitle: {
+  headerTitle: { flexShrink: 1, textAlign: "center",
     fontSize: 18,
     fontWeight: "700",
-    color: "#4B2C40",
+    color: theme.accent,
   },
   headerRightPlaceholder: {
     width: 32,
@@ -562,7 +446,7 @@ const styles = StyleSheet.create({
   },
   segmentedControlFrame: {
     flexDirection: "row",
-    backgroundColor: "#F0F0F2",
+    backgroundColor: theme.surfaceSoft,
     borderRadius: 12,
     padding: 4,
     marginBottom: 20,
@@ -575,37 +459,37 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   segmentTabActive: {
-    backgroundColor: "#4B2C40",
+    backgroundColor: theme.accent,
   },
   segmentTabText: {
     fontSize: 13,
     fontWeight: "600",
-    color: "#534B52",
+    color: theme.textSecondary,
   },
   segmentTabTextActive: {
-    color: "#FFFFFF",
+    color: theme.onAccent,
   },
   customTabFlexRow: {
     flexDirection: "row",
   },
   heroCard: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: theme.surface,
     borderRadius: 16,
     padding: 16,
     borderWidth: 1,
-    borderColor: "#F0F0F2",
+    borderColor: theme.border,
     marginBottom: 20,
   },
   heroSummaryMetaLabel: {
     fontSize: 12,
     fontWeight: "600",
-    color: "#A6ACAF",
+    color: theme.textSecondary,
     textTransform: "uppercase",
   },
   heroSummaryDateLabel: {
     fontSize: 18,
     fontWeight: "700",
-    color: "#4B2C40",
+    color: theme.accent,
     marginVertical: 4,
   },
   heroContentMainRow: {
@@ -620,12 +504,12 @@ const styles = StyleSheet.create({
   heroMainTitleBlurb: {
     fontSize: 14,
     fontWeight: "600",
-    color: "#111111",
+    color: theme.textPrimary,
     marginBottom: 6,
   },
   heroSubTextBody: {
     fontSize: 12,
-    color: "#534B52",
+    color: theme.textSecondary,
     lineHeight: 16,
   },
   heroGraphRightLayout: {
@@ -641,9 +525,9 @@ const styles = StyleSheet.create({
   heroInlineBadge: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#FAFAFA",
+    backgroundColor: theme.background,
     borderWidth: 1,
-    borderColor: "#F0F0F2",
+    borderColor: theme.border,
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 6,
@@ -655,136 +539,69 @@ const styles = StyleSheet.create({
   },
   heroInlineBadgeText: {
     fontSize: 11,
-    color: "#534B52",
+    color: theme.textSecondary,
     fontWeight: "500",
   },
   heroCardBottomBannerActionRow: {
     flexDirection: "row",
     alignItems: "center",
     borderTopWidth: 1,
-    borderColor: "#F0F0F2",
+    borderColor: theme.border,
     paddingTop: 12,
     marginTop: 4,
   },
   heroCardBottomBannerText: {
     fontSize: 12,
-    color: "#534B52",
+    color: theme.textSecondary,
     fontWeight: "500",
-  },
-  calendarCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: "#F0F0F2",
-    marginBottom: 20,
-  },
-  calendarNavbar: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 16,
-  },
-  calendarMonthTitle: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#4B2C40",
-  },
-  calendarWeekdaysRow: {
-    flexDirection: "row",
-    justifyContent: "space-around",
-    marginBottom: 8,
-  },
-  calendarWeekdayLabel: {
-    width: 36,
-    textAlign: "center",
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#A6ACAF",
-  },
-  calendarDaysGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "space-around",
-  },
-  calendarDayCell: {
-    width: 40,
-    height: 40,
-    justifyContent: "center",
-    alignItems: "center",
-    marginVertical: 4,
-    borderRadius: 20,
-  },
-  calendarDayCellEmpty: {
-    width: 40,
-    height: 40,
-  },
-  calendarDayCellStart: {
-    backgroundColor: "#4B2C40",
-    borderRadius: 20,
-  },
-  calendarDayCellEnd: {
-    backgroundColor: "#4B2C40",
-    borderRadius: 20,
-  },
-  calendarDayCellInRange: {
-    backgroundColor: "rgba(75, 44, 64, 0.1)",
-    borderRadius: 0,
-  },
-  calendarDayText: {
-    fontSize: 13,
-    fontWeight: "500",
-    color: "#111111",
-  },
-  calendarDayTextActive: {
-    color: "#FFFFFF",
-    fontWeight: "700",
   },
   categoryRowItemLine: {
     flexDirection: "row",
     justifyContent: "space-between",
-    backgroundColor: "#FFFFFF",
+    backgroundColor: theme.surface,
     padding: 14,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: "#F0F0F2",
+    borderColor: theme.border,
     marginBottom: 12,
   },
   patternCategoryLabelString: {
     fontSize: 14,
     fontWeight: "600",
-    color: "#111111",
+    color: theme.textPrimary,
   },
   patternCategoryPercentValue: {
     fontSize: 14,
     fontWeight: "700",
-    color: "#4B2C40",
+    color: theme.accent,
   },
   patternsWidgetHighlightTextEmphasis: {
     fontSize: 15,
     fontWeight: "700",
-    color: "#111111",
+    color: theme.textPrimary,
     marginTop: 12,
     marginBottom: 4,
   },
   patternsWidgetSubTextMeta: {
     fontSize: 12,
-    color: "#534B52",
+    color: theme.textSecondary,
     marginBottom: 14,
   },
   gridHeatMapMatrixWrapper: {
+    justifyContent: "space-between",
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 8,
-    backgroundColor: "#FFFFFF",
+    rowGap: 8,
+    columnGap: 0,
+    backgroundColor: theme.surface,
     padding: 16,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: "#F0F0F2",
+    borderColor: theme.border,
   },
   gridHeatMapIndividualCell: {
-    width: (SCREEN_WIDTH - 96) / 7,
-    height: (SCREEN_WIDTH - 96) / 7,
+    width: "12%",
+    aspectRatio: 1,
     borderRadius: 6,
   },
   gridHeatMapTimelineLabelsRow: {
@@ -796,24 +613,24 @@ const styles = StyleSheet.create({
   },
   timelineLabelText: {
     fontSize: 11,
-    color: "#A6ACAF",
+    color: theme.textSecondary,
     fontWeight: "500",
   },
   vendorFlexContainerRow: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#FFFFFF",
+    backgroundColor: theme.surface,
     padding: 12,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: "#F0F0F2",
+    borderColor: theme.border,
     marginBottom: 10,
   },
   vendorAvatarCirclePlaceholder: {
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: "#F0F0F2",
+    backgroundColor: theme.border,
     justifyContent: "center",
     alignItems: "center",
     marginRight: 12,
@@ -821,25 +638,25 @@ const styles = StyleSheet.create({
   vendorAvatarInitials: {
     fontSize: 11,
     fontWeight: "700",
-    color: "#4B2C40",
+    color: theme.accent,
   },
   vendorLabelStringName: {
     flex: 1,
     fontSize: 14,
     fontWeight: "600",
-    color: "#111111",
+    color: theme.textPrimary,
   },
   patternColorIndicatorDot: {
     fontSize: 14,
     fontWeight: "700",
-    color: "#4B2C40",
+    color: theme.accent,
   },
   coachRecommendationCardItem: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: theme.surface,
     padding: 16,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: "#EAEAEA",
+    borderColor: theme.border,
     marginTop: 10,
   },
   coachCardTopMainRow: {
@@ -849,23 +666,23 @@ const styles = StyleSheet.create({
     marginBottom: -4,
   },
   coachCardExpanded: {
-    borderColor: "#6442E5",
-    backgroundColor: "#F7F5FF",
+    borderColor: theme.accent,
+    backgroundColor: theme.accentSoft,
   },
   expandedTipBodyText: {
     fontSize: 12,
-    color: "#534B52",
+    color: theme.textSecondary,
     lineHeight: 18,
     marginTop: 10,
     borderTopWidth: 1,
-    borderColor: "#EAEAEA",
+    borderColor: theme.border,
     paddingTop: 8,
   },
   chatSectionContainer: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: theme.surface,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: "#F0F0F2",
+    borderColor: theme.border,
     overflow: "hidden",
     marginTop: 8,
     shadowColor: "#000",
@@ -875,7 +692,7 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   chatHeader: {
-    backgroundColor: "#4B2C40",
+    backgroundColor: theme.accent,
     padding: 16,
   },
   chatHeaderTitleRow: {
@@ -886,17 +703,17 @@ const styles = StyleSheet.create({
   chatHeaderTitle: {
     fontSize: 15,
     fontWeight: "700",
-    color: "#FFFFFF",
+    color: theme.onAccent,
   },
   chatHeaderSubtitle: {
     fontSize: 11,
-    color: "rgba(255, 255, 255, 0.8)",
+    color: theme.onAccent,
     marginTop: 4,
   },
   chatWindow: {
     padding: 16,
     gap: 12,
-    backgroundColor: "#FAFAFA",
+    backgroundColor: theme.background,
   },
   messageBubble: {
     paddingHorizontal: 12,
@@ -905,14 +722,14 @@ const styles = StyleSheet.create({
     maxWidth: "85%",
   },
   messageBubbleBot: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: theme.surface,
     alignSelf: "flex-start",
     borderWidth: 1,
-    borderColor: "#EAEAEA",
+    borderColor: theme.border,
     borderBottomLeftRadius: 4,
   },
   messageBubbleUser: {
-    backgroundColor: "#4B2C40",
+    backgroundColor: theme.accent,
     alignSelf: "flex-end",
     borderBottomRightRadius: 4,
   },
@@ -921,15 +738,15 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   messageTextBot: {
-    color: "#20142A",
+    color: theme.textPrimary,
   },
   messageTextUser: {
-    color: "#FFFFFF",
+    color: theme.onAccent,
   },
   chipsLabel: {
     fontSize: 11,
     fontWeight: "600",
-    color: "#7C7C7C",
+    color: theme.textSecondary,
     marginLeft: 16,
     marginTop: 12,
     marginBottom: 6,
@@ -940,14 +757,14 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
   },
   chipButton: {
-    backgroundColor: "#F0F0F2",
+    backgroundColor: theme.border,
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 6,
   },
   chipText: {
     fontSize: 12,
-    color: "#4B2C40",
+    color: theme.accent,
     fontWeight: "500",
   },
   chatInputWrapper: {
@@ -955,29 +772,29 @@ const styles = StyleSheet.create({
     alignItems: "center",
     padding: 12,
     borderTopWidth: 1,
-    borderColor: "#F0F0F2",
-    backgroundColor: "#FFFFFF",
+    borderColor: theme.border,
+    backgroundColor: theme.surface,
     gap: 8,
   },
   chatTextInput: {
     flex: 1,
     height: 40,
-    backgroundColor: "#F3F3F5",
+    backgroundColor: theme.surfaceSoft,
     borderRadius: 20,
     paddingHorizontal: 16,
     fontSize: 13,
-    color: "#20142A",
+    color: theme.textPrimary,
   },
   chatSendButton: {
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: "#4B2C40",
+    backgroundColor: theme.accent,
     justifyContent: "center",
     alignItems: "center",
   },
   chatSendButtonDisabled: {
-    backgroundColor: "#A0A0A0",
+    backgroundColor: theme.textSecondary,
   },
 });
 

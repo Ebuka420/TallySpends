@@ -4,8 +4,15 @@ import { accountInsights, accountMoney } from "./insights";
 
 export function dashboardBankAccounts(accounts: readonly LinkedBankAccount[]) {
   // The bank catalogue supplies logos only. Cards require an explicitly linked
-  // backend account, never a saved payment card or a disconnected connection.
-  return accounts.filter(account => account.status === "Linked");
+  // backend account. Retain disconnected records so Home matches Linked accounts.
+  const seen = new Set<string>();
+  return accounts.filter(account => {
+    if (!["Linked", "Disconnected"].includes(account.status ?? "") || !account.id || seen.has(account.id)) return false;
+    seen.add(account.id);
+    return true;
+  }).map(account => account.status === "Disconnected"
+    ? { ...account, availableBalance: undefined, transactions: undefined }
+    : account);
 }
 export type DashboardActivity = {
   id: string; title: string; amount: number; type: "income" | "expense";
@@ -30,12 +37,10 @@ export function dashboardActivity(account: LinkedBankAccount | undefined, wallet
   };
 }
 export function dashboardInsightCards(activity: ReturnType<typeof dashboardActivity>, now = new Date()): DashboardInsight[] {
-  if (!activity.available) return [{ id: "unavailable", title: `${activity.name} activity`,
-    text: `Transaction details for ${activity.name} are unavailable.`, icon: "card-outline" }];
+  if (!activity.available) return [];
   const data = accountInsights({ id: "selected", bankName: activity.name, currency: activity.currency,
     transactions: activity.records.filter(tx => !tx.status || tx.status === "Posted") }, "month", now);
-  if (!data.count) return [{ id: "no-activity", title: "No insights yet",
-    text: `Insights for ${activity.name} will appear after posted activity this month.`, icon: "card-outline" }];
+  if (!data.count) return [];
   const period = activity.bank ? "This month" : "This month, within the latest 50 wallet entries";
   if (!data.totalsAvailable) return [{ id: "totals-unavailable", title: `${activity.name} activity`, text: "Totals are unavailable for this account.", icon: "card-outline" }];
   return [

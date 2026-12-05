@@ -1,11 +1,12 @@
+import BackButton from "../components/BackButton";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import Slider from "@react-native-community/slider";
-// Fallback: avoid requiring `expo-blur` so builds succeed when it's not installed
-import { useRouter } from "expo-router";
+import { TAB_BAR_HEIGHT, TAB_BAR_PADDING, TAB_SELECTION_SIZE, tabBarColors } from "../src/navigation/tabBarAppearance";
+import type { ThemePalette } from "../src/theme";
 import React, { useState } from "react";
 import {
     Alert,
-    SafeAreaView,
     ScrollView,
     StyleSheet,
     Switch,
@@ -17,13 +18,17 @@ import { useAppStore } from "../src/store";
 import { savePreferences, usePreferences } from "../src/settings";
 
 export default function SettingsDashboardScreen() {
-  const router = useRouter();
   const { tabBarOpacity, setTabBarOpacity, theme } = useAppStore();
   const styles = React.useMemo(() => getStyles(theme), [theme]);
   const [showInsights, setShowInsights] = useState(true);
   const [showBudgets, setShowBudgets] = useState(true);
   const [showSavings, setShowSavings] = useState(true);
   const [autoAdjustLayout, setAutoAdjustLayout] = useState(true);
+  const [curvedTabBar, setCurvedTabBar] = useState(true);
+  const [tabBarShade, setTabBarShade] = useState(1);
+  const [shadeSaving, setShadeSaving] = useState(false);
+  const [previewOpacity, setPreviewOpacity] = useState(tabBarOpacity);
+  React.useEffect(() => setPreviewOpacity(tabBarOpacity), [tabBarOpacity]);
   const [isTransparencyExpanded, setIsTransparencyExpanded] = useState(false);
   const preferences = usePreferences();
   const [saving, setSaving] = useState(false);
@@ -34,13 +39,15 @@ export default function SettingsDashboardScreen() {
     setShowBudgets(preferences.values.showBudgets);
     setShowSavings(preferences.values.showSavings);
     setAutoAdjustLayout(preferences.values.autoAdjustLayout);
+    setCurvedTabBar(preferences.values.curvedTabBar);
+    setTabBarShade(preferences.values.tabBarShade);
   }, [preferences.loaded]);
   const save = async () => {
     if (savingRef.current) return;
     savingRef.current = true;
     setSaving(true);
     try {
-      await savePreferences({ showInsights, showBudgets, showSavings, autoAdjustLayout });
+      await savePreferences({ showInsights, showBudgets, showSavings, autoAdjustLayout, curvedTabBar });
       Alert.alert("Saved", "Dashboard preferences updated.");
     } catch {
       Alert.alert("Could not save", "Your dashboard settings could not be saved. Please try again.");
@@ -50,12 +57,7 @@ export default function SettingsDashboardScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.headerContainer}>
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={() => router.back()}
-        >
-          <Ionicons name="chevron-back" size={24} color={theme.textPrimary} />
-        </TouchableOpacity>
+        <BackButton color={theme.textPrimary} />
         <Text style={styles.headerTitle}>Dashboard Settings</Text>
         <View style={styles.headerSpacer} />
       </View>
@@ -65,17 +67,7 @@ export default function SettingsDashboardScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.heroCard}>
-          <View style={styles.heroIconCircle}>
-            <Ionicons name="grid-outline" size={22} color={theme.accent} />
-          </View>
-          <View style={styles.heroTextWrap}>
-            <Text style={styles.heroTitle}>Your dashboard, your way</Text>
-            <Text style={styles.heroSubtitle}>
-              Choose the insights that matter most on the home screen.
-            </Text>
-          </View>
-        </View>
+
 
         {[
           {
@@ -120,6 +112,56 @@ export default function SettingsDashboardScreen() {
         ))}
 
         <View style={styles.controlCard}>
+          <View style={styles.controlHeader}>
+            <View style={styles.cardTextWrap}>
+              <Text style={styles.cardTitle}>Navigation colour depth</Text>
+              <Text style={styles.cardSubtitle}>Adjust the depth of your selected theme colour.</Text>
+            </View>
+            <View style={styles.opacityBadge}>
+              <Text style={styles.opacityBadgeText}>{Math.round(tabBarShade * 100)}%</Text>
+            </View>
+          </View>
+          <View style={{ marginTop: 20, marginBottom: 12 }}>
+            <NavigationPreview theme={theme} shade={tabBarShade} curved={curvedTabBar} opacity={previewOpacity} />
+          </View>
+          <Slider accessibilityLabel="Navigation theme colour, soft to deep"
+            disabled={!preferences.loaded || saving || shadeSaving}
+            minimumValue={0} maximumValue={1} step={0.01} value={tabBarShade}
+            onValueChange={setTabBarShade}
+            onSlidingComplete={async value => {
+              setTabBarShade(value);
+              setShadeSaving(true);
+              try { await savePreferences({ tabBarShade: value }); }
+              catch {
+                setTabBarShade(preferences.values.tabBarShade);
+                Alert.alert("Could not save navigation colour", "Please try again.");
+              } finally { setShadeSaving(false); }
+            }}
+            minimumTrackTintColor={theme.accent} maximumTrackTintColor={theme.accentSoft} thumbTintColor={theme.accent} />
+          <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+            {["Soft", "Medium", "Deep"].map(label => <Text key={label} style={styles.cardSubtitle}>{label}</Text>)}
+          </View>
+        </View>
+
+        <View style={styles.controlCard}>
+          <Text style={styles.cardTitle}>Navigation shape</Text>
+          <View style={{ flexDirection: "row", gap: 12, marginTop: 16 }}>
+            {([true, false] as const).map(curved => (
+              <TouchableOpacity key={String(curved)} accessibilityRole="radio"
+                accessibilityLabel={curved ? "Curved navigation" : "Rectangular navigation"}
+                accessibilityState={{ checked: curvedTabBar === curved, disabled: !preferences.loaded || saving }}
+                disabled={!preferences.loaded || saving} onPress={() => setCurvedTabBar(curved)}
+                style={{ flex: 1, gap: 12, padding: 12, borderRadius: 14, borderWidth: 1,
+                  borderColor: curvedTabBar === curved ? theme.accent : theme.border,
+                  backgroundColor: curvedTabBar === curved ? theme.accentSoft : theme.background }}>
+                <NavigationPreview theme={theme} shade={tabBarShade} curved={curved} opacity={previewOpacity} compact />
+                <Text style={{ color: theme.textPrimary, fontSize: 13, fontWeight: "600", textAlign: "center" }}>{curved ? "Curved" : "Rectangular"}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+
+        <View style={styles.controlCard}>
           <TouchableOpacity
             style={styles.controlHeader}
             activeOpacity={0.85}
@@ -127,14 +169,11 @@ export default function SettingsDashboardScreen() {
           >
             <View style={styles.cardTextWrap}>
               <Text style={styles.cardTitle}>Tab bar transparency</Text>
-              <Text style={styles.cardSubtitle}>
-                Tune the glassy bottom bar to match your preferred look.
-              </Text>
             </View>
             <View style={styles.controlMeta}>
               <View style={styles.opacityBadge}>
                 <Text style={styles.opacityBadgeText}>
-                  {Math.round(tabBarOpacity * 100)}%
+                  {Math.round(previewOpacity * 100)}%
                 </Text>
               </View>
               <Ionicons
@@ -147,38 +186,18 @@ export default function SettingsDashboardScreen() {
 
           {isTransparencyExpanded && (
             <>
-              <View style={styles.previewCard}>
-                <View style={styles.previewScreen}>
-                  <View style={styles.previewContent} />
-                  <View style={styles.previewTabBar}>
-                    <View style={StyleSheet.absoluteFill} />
-                    <View
-                      style={[
-                        styles.previewTabBarOverlay,
-                        {
-                          backgroundColor: `rgba(255,255,255,${Math.max(0.02, tabBarOpacity * 0.92)})`,
-                        },
-                      ]}
-                    />
-                    <View style={[styles.previewTab, styles.previewTabActive]}>
-                      <Ionicons name="home" size={16} color={theme.surface} />
-                    </View>
-                    <View style={styles.previewTab}>
-                      <Ionicons name="wallet" size={16} color={theme.accent} />
-                    </View>
-                    <View style={styles.previewTab}>
-                      <Ionicons name="analytics" size={16} color={theme.accent} />
-                    </View>
-                  </View>
-                </View>
+              <View style={{ marginTop: 20, marginBottom: 16 }}>
+                <NavigationPreview theme={theme} shade={tabBarShade} curved={curvedTabBar} opacity={previewOpacity} />
               </View>
 
               <Slider
                 minimumValue={0}
                 maximumValue={1}
                 step={0.01}
-                value={tabBarOpacity}
-                onSlidingComplete={(value) => { void setTabBarOpacity(value).catch(() => Alert.alert("Could not save transparency", "Please try again.")); }}
+                accessibilityLabel="Navigation bar opacity"
+                value={previewOpacity}
+                onValueChange={setPreviewOpacity}
+                onSlidingComplete={(value) => { void setTabBarOpacity(value).catch(() => { setPreviewOpacity(tabBarOpacity); Alert.alert("Could not save transparency", "Please try again."); }); }}
                 minimumTrackTintColor={theme.accent}
                 maximumTrackTintColor={theme.accentSoft}
                 thumbTintColor={theme.surface}
@@ -200,6 +219,26 @@ export default function SettingsDashboardScreen() {
   );
 }
 
+function NavigationPreview({ theme, shade, curved, opacity, compact = false }: {
+  theme: ThemePalette; shade: number; curved: boolean; opacity: number; compact?: boolean;
+}) {
+  const colors = tabBarColors(theme, shade, opacity);
+  const [width, setWidth] = useState(288);
+  const size = compact ? 28 : Math.min(TAB_SELECTION_SIZE, (width - TAB_BAR_PADDING * 2) / 5);
+  const height = compact ? 36 : TAB_BAR_HEIGHT;
+  const icons: React.ComponentProps<typeof Ionicons>["name"][] = compact
+    ? ["home-outline", "wallet-outline", "ellipsis-horizontal"]
+    : ["home-outline", "document-text-outline", "wallet-outline", "bar-chart-outline", "ellipsis-horizontal"];
+  return <View accessible accessibilityLabel="Navigation colour preview" onLayout={event => setWidth(event.nativeEvent.layout.width)}
+    style={{ height, width: "100%", maxWidth: 288, alignSelf: "center", borderRadius: curved ? height / 2 : compact ? 12 : 18, backgroundColor: colors.background, paddingHorizontal: TAB_BAR_PADDING, flexDirection: "row", alignItems: "center" }}>
+    {icons.map((icon, index) => <View key={icon} style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+      <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: index === 0 ? colors.selection : "transparent", alignItems: "center", justifyContent: "center" }}>
+        <Ionicons name={icon} size={compact ? 16 : 22} color={index === 0 ? colors.active : colors.inactive} />
+      </View>
+    </View>)}
+  </View>;
+}
+
 const getStyles = (theme: any) =>
   StyleSheet.create({
     container: { flex: 1, backgroundColor: theme.background },
@@ -213,25 +252,8 @@ const getStyles = (theme: any) =>
       paddingTop: 12,
       paddingBottom: 16,
     },
-    backButton: { padding: 4 },
-    headerTitle: { fontSize: 20, fontWeight: "700", color: theme.textPrimary },
+    headerTitle: { flexShrink: 1, textAlign: "center", fontSize: 20, fontWeight: "700", color: theme.textPrimary },
     headerSpacer: { width: 32 },
-    heroCard: {
-      flexDirection: "row",
-      backgroundColor: theme.surface,
-      borderRadius: 18,
-      padding: 16,
-      marginHorizontal: 20,
-      marginBottom: 16,
-      shadowColor: theme.shadow,
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: 0.06,
-      shadowRadius: 10,
-      elevation: 2,
-    },
-    heroIconCircle: { width: 46, height: 46, borderRadius: 23, backgroundColor: theme.accentSoft, alignItems: "center", justifyContent: "center", marginRight: 12 },
-    heroTextWrap: { flex: 1 },
-    heroTitle: { fontSize: 15, fontWeight: "700", color: theme.textPrimary, marginBottom: 4 },
     heroSubtitle: { fontSize: 12.5, color: theme.textSecondary, lineHeight: 18 },
     card: { flexDirection: "row", alignItems: "center", backgroundColor: theme.surface, borderRadius: 16, padding: 16, marginHorizontal: 20, marginBottom: 12 },
     controlCard: { backgroundColor: theme.surface, borderRadius: 18, padding: 16, marginHorizontal: 20, marginBottom: 12 },
@@ -239,13 +261,6 @@ const getStyles = (theme: any) =>
     controlMeta: { flexDirection: "row", alignItems: "center", gap: 8 },
     opacityBadge: { backgroundColor: theme.accentSoft, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
     opacityBadgeText: { color: theme.accent, fontSize: 12, fontWeight: "700" },
-    previewCard: { borderRadius: 20, padding: 8, marginHorizontal: 6, marginBottom: 12, backgroundColor: theme.mutedBackground },
-    previewScreen: { borderRadius: 14, overflow: "hidden", backgroundColor: theme.surfaceSoft, borderWidth: 1, borderColor: theme.border },
-    previewContent: { height: 96, backgroundColor: theme.surfaceSoft },
-    previewTabBar: { height: 50, flexDirection: "row", alignItems: "center", justifyContent: "space-around", paddingHorizontal: 10, backgroundColor: "transparent", borderTopWidth: 1, borderTopColor: `rgba(0,0,0,0.06)` },
-    previewTabBarOverlay: { ...StyleSheet.absoluteFill, borderRadius: 0 },
-    previewTab: { width: 32, height: 32, borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.24)" },
-    previewTabActive: { backgroundColor: theme.accent, shadowColor: theme.accent, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 8, elevation: 3 },
     cardTextWrap: { flex: 1 },
     cardTitle: { fontSize: 15, fontWeight: "600", color: theme.textPrimary },
     cardSubtitle: { fontSize: 12.5, color: theme.textSecondary, marginTop: 4 },

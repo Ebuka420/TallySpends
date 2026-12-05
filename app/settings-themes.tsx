@@ -38,7 +38,7 @@ export default function SettingsThemesScreen() {
   return <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }}>
     <View style={s.header}><Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => router.back()} style={s.back}><Ionicons name="chevron-back" size={24} color={theme.textPrimary} /></Pressable><Text style={[s.title, { color: theme.textPrimary }]}>Themes</Text><View style={{ width: 44 }} /></View>
     <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
-      <Text style={[s.heading, { color: theme.textPrimary }]}>Make it feel like you.</Text><Text style={[s.description, { color: theme.textSecondary }]}>Eight expressions. The same TallySpends.</Text>
+
       <Text style={[s.section, { color: theme.textSecondary }]}>APPEARANCE</Text>
       <View style={[s.modes, { backgroundColor: theme.surfaceSoft }]}>{(["light", "dark", "system"] as const).map(mode => <Pressable key={mode} accessibilityRole="radio" accessibilityState={{ checked: darkModePreference === mode }} accessibilityLabel={mode === "system" ? "System default appearance" : `${mode} appearance`} onPress={() => { void setDarkModePreference(mode).catch(() => Alert.alert("Could not save appearance", "Your preview is active. Please select it again to retry saving.")); }} style={[s.mode, { backgroundColor: darkModePreference === mode ? theme.surface : "transparent" }]}><Ionicons name={mode === "light" ? "sunny-outline" : mode === "dark" ? "moon-outline" : "phone-portrait-outline"} size={17} color={darkModePreference === mode ? theme.accent : theme.textSecondary} /><Text style={{ fontSize: 12, color: theme.textPrimary }}>{mode === "system" ? "System" : mode === "light" ? "Light" : "Dark"}</Text></Pressable>)}</View>
       <Text style={[s.section, { color: theme.textSecondary }]}>YOUR ATMOSPHERE</Text>
@@ -48,7 +48,7 @@ export default function SettingsThemesScreen() {
 }
 const s = StyleSheet.create({
   header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 12, paddingVertical: 5 }, back: { width: 44, height: 44, alignItems: "center", justifyContent: "center" }, title: { fontSize: 20, fontWeight: "700" },
-  content: { paddingHorizontal: 20, paddingBottom: 35 }, heading: { fontSize: 25, fontWeight: "600", letterSpacing: -.7, marginTop: 18 }, description: { fontSize: 13, lineHeight: 21, marginTop: 7, marginBottom: 5 },
+  content: { paddingHorizontal: 20, paddingBottom: 35 },
   section: { fontSize: 10, letterSpacing: 1.5, fontWeight: "600", marginTop: 22, marginBottom: 12 }, modes: { flexDirection: "row", borderRadius: 16, padding: 4, gap: 3 }, mode: { flex: 1, minHeight: 44, padding: 6, borderRadius: 12, alignItems: "center", justifyContent: "center", flexDirection: "row", flexWrap: "wrap", gap: 6 },
   card: { padding: 16, borderRadius: 21, borderWidth: 1, marginBottom: 13, shadowOffset: { width: 0, height: 4 }, shadowRadius: 12, elevation: 1 }, top: { flexDirection: "row", alignItems: "center", gap: 12 }, name: { fontSize: 14, fontWeight: "600" }, mood: { fontSize: 11, lineHeight: 17 },
   mini: { marginTop: 14, padding: 10, borderRadius: 12, flexDirection: "row", alignItems: "center", gap: 12 }, hero: { width: "57%", height: 60, borderRadius: 9, overflow: "hidden", padding: 12, gap: 10, justifyContent: "center" }, line: { height: 3, borderRadius: 4 }, palette: { flexDirection: "row", gap: 6, alignItems: "center", marginTop: 12 }, previewLabel: { fontSize: 9, marginLeft: 5 },

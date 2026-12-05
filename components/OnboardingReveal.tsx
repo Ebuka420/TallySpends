@@ -23,8 +23,8 @@ export default function OnboardingReveal({ children, order = 0, style }: {
     progress.setValue(0);
     const animation = Animated.timing(progress, {
       toValue: 1,
-      duration: theme.identity.motion.duration + 180,
-      delay: 80 + order * 85,
+      duration: Math.min(400, theme.identity.motion.duration + 100),
+      delay: 40 + order * 45,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
       isInteraction: false,
@@ -38,7 +38,7 @@ export default function OnboardingReveal({ children, order = 0, style }: {
   return (
     <Animated.View style={[style, {
       opacity: progress.interpolate({ inputRange: [0, 0.8, 1], outputRange: [0, 1, 1] }),
-      transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [theme.identity.motion.distance * 3, 0] }) }],
+      transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [theme.identity.motion.distance, 0] }) }],
     }]}>
       {children}
     </Animated.View>

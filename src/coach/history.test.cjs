@@ -1,3 +1,4 @@
+require("../testStorage.cjs");
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -29,6 +30,22 @@ test('history persists complete replies, isolates accounts, and deletes only the
   assert.equal((await h.loadCoachHistory('alice')).length, 1);
   await h.deleteCoachConversation('alice', chat.id);
   assert.deepEqual(await h.loadCoachHistory('alice'), []);
+});
+test('conversation history is separated by linked financial account scope', async () => {
+  const { bankAccountScope, WALLET_ACCOUNT, ALL_ACCOUNTS } = require("../financialAccountContext.ts");
+  const scopeOwner = "scope-test";
+  const zenith = bankAccountScope("101");
+  const opay = bankAccountScope("202");
+  const chat = h.newConversation();
+  chat.messages.push(message("u", "user", "Zenith only"));
+  await h.saveCoachConversation(scopeOwner, chat, zenith);
+  await h.saveCoachConversation(scopeOwner, { ...chat, messages: [message("u", "user", "OPay only")] }, opay);
+  await h.saveCoachConversation(scopeOwner, { ...chat, messages: [message("u", "user", "Wallet only")] }, WALLET_ACCOUNT);
+  await h.saveCoachConversation(scopeOwner, { ...chat, messages: [message("u", "user", "All accounts only")] }, ALL_ACCOUNTS);
+  assert.deepEqual((await h.loadCoachHistory(scopeOwner, zenith))[0].messages[0].text, "Zenith only");
+  assert.deepEqual((await h.loadCoachHistory(scopeOwner, opay))[0].messages[0].text, "OPay only");
+  assert.deepEqual((await h.loadCoachHistory(scopeOwner, WALLET_ACCOUNT))[0].messages[0].text, "Wallet only");
+  assert.deepEqual((await h.loadCoachHistory(scopeOwner, ALL_ACCOUNTS))[0].messages[0].text, "All accounts only");
 });
 test('memory is explicit, separate from history, scoped to the account, and removable', async () => {
   const fact = { id: 'f', category: 'Savings', text: 'Save for school', extra: 'not persisted' };

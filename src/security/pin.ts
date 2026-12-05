@@ -1,5 +1,7 @@
 import * as SecureStore from "expo-secure-store";
 import * as Crypto from "expo-crypto";
+import { assertAccountDataWritable, markAccountDeleted } from "./accountDataGuard";
+import { isAccountDeletionTombstoned } from "./accountDeletionTombstone";
 
 export type PinRecord = { salt: string; digest: string; failures: number; blockedUntil: number; biometrics: boolean };
 const options = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
@@ -8,9 +10,19 @@ const key = async (owner: string) => {
   if (!owner) throw new Error("Your account could not be identified. Sign in again.");
   return "ts_pin_v1_" + await hash(owner);
 };
+const deletedPinOwners = new Set<string>();
+const pinWrites = new Map<string, Set<Promise<void>>>();
+function assertPinOwner(owner: string) {
+  assertAccountDataWritable(owner);
+  if (deletedPinOwners.has(owner)) throw new Error("This account has been deleted.");
+}
 export async function readPin(owner: string): Promise<PinRecord | null> {
+  assertPinOwner(owner);
+  if (await isAccountDeletionTombstoned(owner)) { markAccountDeleted(owner); throw new Error("This account has been deleted."); }
   if (!(await SecureStore.isAvailableAsync())) throw new Error("Secure app locking is unavailable on this platform. Use the mobile app.");
   const raw = await SecureStore.getItemAsync(await key(owner), options);
+  assertPinOwner(owner);
+  if (await isAccountDeletionTombstoned(owner)) { markAccountDeleted(owner); throw new Error("This account has been deleted."); }
   if (!raw) return null;
   const record = JSON.parse(raw);
   if (!record || !/^[a-f0-9]{64}$/.test(record.digest) || !/^[a-f0-9]{64}$/.test(record.salt)
@@ -19,7 +31,27 @@ export async function readPin(owner: string): Promise<PinRecord | null> {
   return record;
 }
 export async function writePin(owner: string, record: PinRecord) {
-  await SecureStore.setItemAsync(await key(owner), JSON.stringify(record), options);
+  assertPinOwner(owner);
+  const task = Promise.resolve().then(async () => {
+    assertPinOwner(owner);
+    if (await isAccountDeletionTombstoned(owner)) { markAccountDeleted(owner); throw new Error("This account has been deleted."); }
+    await SecureStore.setItemAsync(await key(owner), JSON.stringify(record), options);
+  });
+  let active = pinWrites.get(owner);
+  if (!active) pinWrites.set(owner, active = new Set());
+  active.add(task);
+  void task.finally(() => {
+    const writes = pinWrites.get(owner);
+    writes?.delete(task);
+    if (writes?.size === 0) pinWrites.delete(owner);
+  }).catch(() => {});
+  await task;
+}
+export async function deletePinForOwner(owner: string) {
+  deletedPinOwners.add(owner);
+  while (pinWrites.has(owner)) await Promise.allSettled([...pinWrites.get(owner)!]);
+  if (!await SecureStore.isAvailableAsync()) throw new Error("Secure app lock storage is unavailable.");
+  await SecureStore.deleteItemAsync(await key(owner), options);
 }
 export async function createPin(owner: string, pin: string) {
   if (!/^\d{6}$/.test(pin)) throw new Error("Enter exactly six digits.");

@@ -10,9 +10,9 @@ internal object TallySmsQueue {
 
   fun read(context: Context): JSONArray {
     val file = file(context)
-    if (!file.baseFile.exists()) return JSONArray()
-    return try { JSONArray(file.openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }) }
-    catch (_: Exception) { JSONArray() }
+    if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) return JSONArray()
+    // Corruption must not look like an empty queue and be overwritten silently.
+    return JSONArray(file.openRead().bufferedReader(Charsets.UTF_8).use { it.readText() })
   }
 
   fun write(context: Context, queue: JSONArray) {
