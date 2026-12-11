@@ -190,7 +190,10 @@ export default function App() {
     () => dashboardBankAccounts(linked.accounts),
     [linked.accounts],
   );
-  const effectiveSelection = retainedSelection(selectedAccountId, linkedAccounts);
+  const effectiveSelection = retainedSelection(
+    selectedAccountId,
+    linkedAccounts,
+  );
   useEffect(() => {
     if (effectiveSelection !== selectedAccountId)
       setSelectedAccountId(effectiveSelection);
@@ -472,9 +475,7 @@ export default function App() {
               onSelect={setSelectedAccountId}
               onMovingChange={setAccountMoving}
               balance={wallet.balance ? wallet.balance.balanceKobo / 100 : null}
-              visible={
-                settings.loaded && balanceVisible && !preferences.privateMode
-              }
+              visible={settings.loaded && balanceVisible}
               onToggleBalance={() => setBalanceVisible((visible) => !visible)}
               onLink={() => router.push("/linkbank")}
               onOpenAccounts={(accountId) =>
@@ -492,7 +493,9 @@ export default function App() {
               onRetry={linked.retry}
               walletLoading={wallet.loading}
               walletError={wallet.error}
-              onRetryWallet={() => { void wallet.reload().catch(() => {}); }}
+              onRetryWallet={() => {
+                void wallet.reload().catch(() => {});
+              }}
             />
           </HomeStageView>
           {/* Quick Actions */}
