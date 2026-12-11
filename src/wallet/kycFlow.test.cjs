@@ -821,7 +821,14 @@ test("profile KYC routes email verification and rechecks status when its hosted 
   assert.deepEqual(h.routes, ["/verify-email"]);
   h.flow.nextStep = "verify_identity";
   h.render(true);
-  h.button("Verify identity").onPress();
+  // Consent must be given before the button is enabled
+  const checkbox = h.find(
+    (n) => n.type === "Pressable" && n.props.accessibilityRole === "checkbox",
+  );
+  assert.ok(checkbox);
+  checkbox.props.onPress();
+  h.render();
+  h.button("Continue").onPress();
   await h.flush();
   const widget = h.find((n) => n.type?.name === "IdentityWidget");
   assert.ok(widget);
@@ -854,7 +861,14 @@ test("widget load error does not show failure copy after backend confirms progre
     },
   });
   h.render();
-  h.button("Verify identity").onPress();
+  // Tick the consent checkbox first, then press Continue
+  const cbx1 = h.find(
+    (n) => n.type === "Pressable" && n.props.accessibilityRole === "checkbox",
+  );
+  assert.ok(cbx1);
+  cbx1.props.onPress();
+  h.render();
+  h.button("Continue").onPress();
   await h.flush();
   const widget = h.find((n) => n.type?.name === "IdentityWidget");
   assert.ok(widget);
@@ -897,7 +911,14 @@ test("widget success waits for backend confirmation and pending status is not sh
     },
   });
   h.render();
-  h.button("Verify identity").onPress();
+  // Tick consent first
+  const cbx2 = h.find(
+    (n) => n.type === "Pressable" && n.props.accessibilityRole === "checkbox",
+  );
+  assert.ok(cbx2);
+  cbx2.props.onPress();
+  h.render();
+  h.button("Continue").onPress();
   await h.flush();
   let widget = h.find((n) => n.type?.name === "IdentityWidget");
   assert.ok(widget);
@@ -963,7 +984,14 @@ test("verification polling timeout preserves in-progress identity capture", asyn
     },
   });
   h.render();
-  h.button("Verify identity").onPress();
+  // Tick consent first
+  const cbx3 = h.find(
+    (n) => n.type === "Pressable" && n.props.accessibilityRole === "checkbox",
+  );
+  assert.ok(cbx3);
+  cbx3.props.onPress();
+  h.render();
+  h.button("Continue").onPress();
   await h.flush();
   assert.ok(h.find((n) => n.type?.name === "IdentityWidget"));
   h.flow.error =
@@ -1073,5 +1101,284 @@ test("verified profile never invents a wallet account while details are unavaila
   h.render();
   assert.ok(h.button("Refresh details"));
   assert.equal(h.button("Open wallet"), undefined);
+  h.unmount();
+});
+
+test("consent checkbox defaults unchecked; Continue button disabled until checked", async () => {
+  const sessions = [];
+  const h = harness({
+    screen: true,
+    kyc: {
+      nextStep: "verify_identity",
+      startIdentitySession: async () => {
+        sessions.push(1);
+        return { widgetId: "w", referenceId: "r", email: "e@test.com" };
+      },
+    },
+  });
+  h.render();
+  // Button exists and is disabled before consent
+  assert.ok(h.button("Continue"));
+  assert.equal(h.button("Continue").disabled, true);
+  // Clicking the button while disabled must not start a session
+  h.button("Continue").onPress();
+  await h.flush();
+  assert.equal(sessions.length, 0);
+  // Find consent checkbox by accessibilityRole
+  const checkbox = h.find(
+    (n) =>
+      n.type === "Pressable" &&
+      n.props.accessibilityRole === "checkbox" &&
+      n.props.accessibilityState?.checked === false,
+  );
+  assert.ok(checkbox, "consent checkbox must be unchecked by default");
+  // Check the box
+  checkbox.props.onPress();
+  h.render();
+  // Button is now enabled
+  assert.equal(h.button("Continue").disabled, false);
+  h.button("Continue").onPress();
+  await h.flush();
+  assert.equal(sessions.length, 1);
+  h.unmount();
+});
+
+test("consent checkbox wording matches exact requirement", () => {
+  const h = harness({
+    screen: true,
+    kyc: { nextStep: "verify_identity" },
+  });
+  h.render();
+  const consentText = h.find(
+    (n) => n.type === "Pressable" && n.props.accessibilityRole === "checkbox",
+  );
+  assert.ok(consentText, "consent pressable must exist");
+  const accessibilityLabel = consentText.props.accessibilityLabel;
+  assert.ok(
+    accessibilityLabel &&
+      accessibilityLabel.includes(
+        "I agree to TallySpends and Dojah verifying my identity using my BVN and a selfie.",
+      ),
+    `Consent label "${accessibilityLabel}" does not match required wording`,
+  );
+  h.unmount();
+});
+
+test("verify_identity stage does not expose the submit_details form", () => {
+  const h = harness({
+    screen: true,
+    kyc: { nextStep: "verify_identity" },
+  });
+  h.render();
+  assert.equal(h.button("Create wallet account"), undefined);
+  assert.equal(h.field("Bank Verification Number (BVN)"), undefined);
+  assert.ok(h.button("Continue"));
+  h.unmount();
+});
+
+test("submit_details stage does not show the identity consent screen", () => {
+  const h = harness({
+    screen: true,
+    kyc: {
+      nextStep: "submit_details",
+      status: { nextStep: "submit_details", status: "submit_details" },
+    },
+  });
+  h.render();
+  assert.ok(h.button("Create wallet account"));
+  // No "Continue" button from the verify_identity step
+  assert.equal(h.button("Continue"), undefined);
+  h.unmount();
+});
+
+test("session creation happens exactly once; closing widget after submission does not create another session", async () => {
+  let sessionCreations = 0;
+  let statusChecks = 0;
+  const h = harness({
+    screen: true,
+    kyc: {
+      nextStep: "verify_identity",
+      startIdentitySession: async () => {
+        sessionCreations++;
+        return {
+          widgetId: "test-widget",
+          referenceId: "test-ref",
+          publicKey: "test-key",
+        };
+      },
+      refreshStatus: async () => {
+        statusChecks++;
+        // Simulate backend still showing verify_identity even after submission
+        return status("verify_identity");
+      },
+      onWidgetDismissed: async () => {
+        statusChecks++;
+        return status("verify_identity");
+      },
+    },
+  });
+  h.render();
+
+  // Check consent checkbox
+  const checkbox = h.find(
+    (n) => n.type === "Pressable" && n.props.accessibilityRole === "checkbox",
+  );
+  assert.ok(checkbox, "Consent checkbox should exist");
+  checkbox.props.onPress();
+  h.render();
+
+  // Click Continue to open widget
+  h.button("Continue").onPress();
+  await h.flush();
+  assert.equal(sessionCreations, 1, "Session should be created once");
+
+  let widget = h.find((n) => n.type?.name === "IdentityWidget");
+  assert.ok(widget, "Widget should be open");
+
+  // Simulate user completing verification
+  widget.props.onSubmitted();
+  await h.flush();
+  assert.equal(sessionCreations, 1, "Submission should not create new session");
+
+  // Close widget manually (backend still returns verify_identity)
+  widget.props.onClose();
+  await h.flush();
+  assert.equal(
+    sessionCreations,
+    1,
+    "Closing widget should not create new session",
+  );
+
+  // Widget should be closed
+  widget = h.find((n) => n.type?.name === "IdentityWidget");
+  assert.equal(widget, undefined, "Widget should be closed");
+
+  // Pending message should be visible
+  const pendingMsg = h.find(
+    (n) =>
+      n.type === "Copy" &&
+      /pending, not rejected/i.test(String(n.props.children)),
+  );
+  assert.ok(pendingMsg, "Pending message should be visible");
+
+  // verify_identity card should be HIDDEN when pending message is showing
+  const continueButton = h.find(
+    (n) => n.type === "Button" && /continue/i.test(String(n.props.title)),
+  );
+  assert.equal(
+    continueButton,
+    undefined,
+    "Continue button should be hidden while pending",
+  );
+
+  // Check status button should be visible
+  const checkStatusButton = h.find(
+    (n) => n.type === "Button" && /check status/i.test(String(n.props.title)),
+  );
+  assert.ok(checkStatusButton, "Check status button should be visible");
+
+  // Clicking Check status should only GET status, not POST session
+  checkStatusButton.props.onPress();
+  await h.flush();
+  assert.equal(
+    sessionCreations,
+    1,
+    "Check status should not create new session",
+  );
+  assert.ok(statusChecks >= 2, "Check status should perform GET request");
+
+  h.unmount();
+});
+
+test("session creation blocked when nextStep is not verify_identity", async () => {
+  const stages = [
+    "verify_email",
+    "submit_details",
+    "under_review",
+    "opening_account",
+    "done",
+  ];
+
+  for (const stage of stages) {
+    let sessionCreations = 0;
+    const h = harness({
+      api: {
+        getStatus: async () => status(stage),
+        createSession: async () => {
+          sessionCreations++;
+          return { widgetId: "test", referenceId: "test" };
+        },
+      },
+    });
+    h.render();
+    await h.flush();
+
+    // Try to create session
+    const result = await h.render().startIdentitySession();
+    assert.equal(
+      result,
+      null,
+      `Should not create session when nextStep is ${stage}`,
+    );
+    assert.equal(
+      sessionCreations,
+      0,
+      `Should not call API when nextStep is ${stage}`,
+    );
+
+    h.unmount();
+  }
+});
+
+test("session creation succeeds only at verify_identity stage", async () => {
+  let sessionCreations = 0;
+  const h = harness({
+    api: {
+      getStatus: async () => status("verify_identity"),
+      createSession: async () => {
+        sessionCreations++;
+        return { widgetId: "test", referenceId: "test" };
+      },
+    },
+  });
+  h.render();
+  await h.flush();
+
+  // Should succeed at verify_identity
+  const result = await h.render().startIdentitySession();
+  assert.ok(result, "Should create session at verify_identity");
+  assert.equal(sessionCreations, 1);
+
+  h.unmount();
+});
+
+test("failed verification or cancellation allows safe recovery", async () => {
+  let sessionCreations = 0;
+  const h = harness({
+    api: {
+      getStatus: async () => status("verify_identity"),
+      createSession: async () => {
+        sessionCreations++;
+        if (sessionCreations === 1) {
+          throw new Error("Verification service unavailable");
+        }
+        return { widgetId: "test", referenceId: "test" };
+      },
+    },
+  });
+  h.render();
+  await h.flush();
+
+  // First attempt fails
+  const result1 = await h.render().startIdentitySession();
+  assert.equal(result1, null, "Failed session should return null");
+  assert.equal(sessionCreations, 1);
+
+  // activeSessionRef should be cleared on failure
+  // Try again - should succeed
+  const result2 = await h.render().startIdentitySession();
+  assert.ok(result2, "Second attempt should succeed after failure");
+  assert.equal(sessionCreations, 2, "Should allow retry after failure");
+
   h.unmount();
 });

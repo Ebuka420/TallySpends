@@ -396,10 +396,12 @@ export function KycVerification() {
   const state = enteredState ?? profileAddressDetails?.state ?? "";
   const phoneNumber = enteredPhone ?? profilePhoneNumber ?? "";
   const [formError, setFormError] = useState("");
+  const [pendingMessage, setPendingMessage] = useState("");
   const [touched, setTouched] = useState<Partial<Record<KycField, boolean>>>(
     {},
   );
   const [attempted, setAttempted] = useState(false);
+  const [consentGiven, setConsentGiven] = useState(false);
   const alive = useRef(true);
   const widgetStatusCheckInProgress = useRef(false);
   useEffect(() => {
@@ -459,6 +461,7 @@ export function KycVerification() {
       update(value);
       kyc.clearError();
       setFormError("");
+      setPendingMessage("");
       setTouched((current) => ({ ...current, [name]: true }));
     },
   });
@@ -467,6 +470,7 @@ export function KycVerification() {
     setAttempted(true);
     if (Object.keys(errors).length) return;
     setFormError("");
+    setPendingMessage("");
     if (needsPhone && !phoneNumber.trim()) {
       setFormError("A phone number is required to continue.");
       return;
@@ -501,7 +505,9 @@ export function KycVerification() {
     }
   };
   const startWidget = async () => {
+    if (!consentGiven) return; // Consent is required before creating a session
     setFormError("");
+    setPendingMessage("");
     const session = await kyc.startIdentitySession();
     if (!session || !alive.current) return;
     try {
@@ -528,14 +534,15 @@ export function KycVerification() {
     const confirmed = await kyc.onWidgetDismissed();
     if (!alive.current) return;
     if (!confirmed) {
-      setFormError(
-        "Couldn't confirm your verification status. It has not been marked as failed; check status before retrying.",
+      setPendingMessage(
+        "Couldn't confirm your verification status. Check status before retrying.",
       );
     } else if (confirmed.nextStep === "verify_identity") {
-      setFormError(
-        "Your identity verification is still pending, not rejected. You can reopen verification or check your status later.",
+      setPendingMessage(
+        "Your identity verification is still pending, not rejected.",
       );
     } else {
+      setPendingMessage("");
       setFormError("");
     }
   }, [kyc.onWidgetDismissed]);
@@ -552,16 +559,17 @@ export function KycVerification() {
         const confirmed = await kyc.refreshStatus();
         if (!alive.current) return;
         if (!confirmed) {
-          setFormError(
-            "Couldn't confirm your verification status. It has not been marked as failed; check status again shortly.",
+          setPendingMessage(
+            "Couldn't confirm your verification status. Check status shortly.",
           );
         } else if (confirmed.nextStep === "verify_identity") {
-          setFormError(
+          setPendingMessage(
             reason === "submitted"
-              ? "Verification was submitted and is waiting for backend confirmation."
-              : "Your verification is still pending. You can keep this page open or close it and check later.",
+              ? "Verification submitted. Waiting for backend confirmation."
+              : "Your verification is still pending.",
           );
         } else {
+          setPendingMessage("");
           setFormError("");
         }
       } finally {
@@ -588,6 +596,7 @@ export function KycVerification() {
       nextStep: stage,
     });
     setWidgetUrl(null);
+    setPendingMessage("");
     setFormError("");
     kyc.onWidgetProgressed();
   }, [widgetUrl, stage, kyc.errorCode, kyc.onWidgetProgressed]);
@@ -639,6 +648,29 @@ export function KycVerification() {
           {formError}
         </BudgetCopy>
       )}
+      {pendingMessage && (
+        <View
+          style={{
+            borderLeftWidth: 3,
+            borderLeftColor: "#f59e0b",
+            borderRadius: 8,
+          }}
+        >
+          <BudgetCard theme={theme}>
+            <Ionicons name="time-outline" size={24} color="#f59e0b" />
+            <BudgetCopy theme={theme}>{pendingMessage}</BudgetCopy>
+            <BudgetButton
+              theme={theme}
+              title={kyc.loading ? "Checking…" : "Check status"}
+              disabled={kyc.loading}
+              onPress={() => {
+                setPendingMessage("");
+                void kyc.refreshStatus();
+              }}
+            />
+          </BudgetCard>
+        </View>
+      )}
       {!stage && !kyc.error && (
         <BudgetCard theme={theme}>
           <ActivityIndicator color={theme.accent} />
@@ -669,7 +701,7 @@ export function KycVerification() {
           />
         </BudgetCard>
       )}
-      {stage === "verify_identity" && (
+      {stage === "verify_identity" && !kyc.error && !pendingMessage && (
         <BudgetCard theme={theme}>
           <Ionicons
             name="shield-checkmark-outline"
@@ -683,16 +715,77 @@ export function KycVerification() {
               fontWeight: "700",
             }}
           >
-            Confirm your identity
+            Verify your identity
           </Text>
           <BudgetCopy theme={theme}>
-            We use our secure verification partner to confirm your identity
-            before creating your wallet account.
+            We partner with Dojah, a secure identity verification service, to
+            confirm your identity using your BVN and a selfie.
           </BudgetCopy>
+          <BudgetCopy theme={theme}>
+            Your BVN is shared securely with our banking partner to verify you
+            and open your account. We never store your full BVN.
+          </BudgetCopy>
+          <View
+            style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}
+          >
+            <Pressable
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: consentGiven }}
+              accessibilityLabel="I agree to TallySpends and Dojah verifying my identity using my BVN and a selfie."
+              onPress={() => setConsentGiven((v) => !v)}
+              style={{
+                width: 22,
+                height: 22,
+                borderRadius: 5,
+                borderWidth: 2,
+                borderColor: consentGiven ? theme.accent : theme.border,
+                backgroundColor: consentGiven ? theme.accent : "transparent",
+                alignItems: "center",
+                justifyContent: "center",
+                marginTop: 2,
+                flexShrink: 0,
+              }}
+            >
+              {consentGiven && (
+                <Ionicons name="checkmark" size={14} color={theme.onAccent} />
+              )}
+            </Pressable>
+            <Pressable
+              accessibilityRole="none"
+              onPress={() => setConsentGiven((v) => !v)}
+              style={{ flex: 1 }}
+            >
+              <Text
+                style={{
+                  color: theme.textSecondary,
+                  fontSize: 13,
+                  lineHeight: 19,
+                }}
+              >
+                I agree to TallySpends and Dojah verifying my identity using my
+                BVN and a selfie.{" "}
+                <Text
+                  style={{
+                    color: theme.accent,
+                    textDecorationLine: "underline",
+                  }}
+                  onPress={async () => {
+                    try {
+                      await Linking.openURL("https://tallyspends.com/privacy");
+                    } catch {
+                      setFormError("Couldn't open Privacy Policy.");
+                    }
+                  }}
+                >
+                  Privacy Policy
+                </Text>
+              </Text>
+            </Pressable>
+          </View>
           <BudgetButton
             theme={theme}
-            title={busy ? "Preparing secure check…" : "Verify identity"}
-            disabled={busy}
+            title={busy ? "Preparing secure check…" : "Continue"}
+            disabled={busy || !consentGiven}
             onPress={() => void startWidget()}
           />
         </BudgetCard>
@@ -793,8 +886,8 @@ export function KycVerification() {
             />
           )}
           <BudgetCopy theme={theme}>
-            Your BVN is used only for verification and is not retained in the
-            app.
+            Your BVN is shared securely with our banking partner to verify you
+            and open your account. We never store your full BVN.
           </BudgetCopy>
           <BudgetButton
             theme={theme}
