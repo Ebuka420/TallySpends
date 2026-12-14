@@ -1,8 +1,9 @@
+import { parseDateKey } from "../dates/selection";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { assertAccountDataWritable, persistAccountData } from "../security/accountDataGuard";
-export type SetupStage = "job" | "goals" | "pin" | "complete";
-export type Personalization = { version: 2; goals: string[]; employment: string | null; stage: SetupStage; completed: boolean };
-export const emptyPersonalization: Personalization = { version: 2, goals: [], employment: null, stage: "job", completed: false };
+export type SetupStage = "birthday" | "job" | "goals" | "pin" | "complete";
+export type Personalization = { version: 2; goals: string[]; dateOfBirth?: string; employment: string | null; stage: SetupStage; completed: boolean };
+export const emptyPersonalization: Personalization = { version: 2, goals: [], employment: null, stage: "birthday", completed: false };
 const prefix = "ts_personalization_v1_";
 const snapshots = new Map<string, Personalization>();
 const pending = new Map<string, Promise<Personalization>>();
@@ -23,10 +24,10 @@ export const hasSavedPersonalization = (owner: string | null) => !!owner && save
 function parse(raw: string): Personalization {
   const value = JSON.parse(raw);
   if (![1, 2].includes(value?.version) || !Array.isArray(value.goals)) throw new Error("Couldn't read your saved preferences.");
-  const savedStage = ["goals", "job", "pin", "complete"].includes(value.stage) ? value.stage as SetupStage : "job";
+  const savedStage = ["birthday", "goals", "job", "pin", "complete"].includes(value.stage) ? value.stage as SetupStage : "job";
   const stage = value.version === 1 && (savedStage === "goals" || savedStage === "job") ? "job" : savedStage;
   return { version: 2, goals: value.goals.filter((v: unknown) => typeof v === "string"), employment: typeof value.employment === "string" ? value.employment : null,
-    stage, completed: value.completed === true };
+    ...(parseDateKey(value.dateOfBirth) ? { dateOfBirth: value.dateOfBirth } : {}), stage, completed: value.completed === true };
 }
 function publish(owner: string, value: Personalization, saved: boolean) {
   snapshots.set(owner, value);
@@ -52,6 +53,11 @@ export function loadPersonalization(owner: string): Promise<Personalization> {
 export function savePersonalization(owner: string, patch: Partial<Omit<Personalization, "version">>) {
   if (!owner) return Promise.reject(new Error("Your setup is still loading. Please try again."));
   const job = (queues.get(owner) || Promise.resolve()).catch(() => {}).then(async () => {
+    if (patch.dateOfBirth !== undefined) {
+      const date = parseDateKey(patch.dateOfBirth);
+      const today = new Date(); today.setHours(23, 59, 59, 999);
+      if (!date || date > today || date.getFullYear() < 1900) throw new Error("Choose a valid date of birth.");
+    }
     const value = { ...await loadPersonalization(owner), ...patch, version: 2 as const };
     await persistAccountData(owner, () => AsyncStorage.setItem(personalizationKey(owner), JSON.stringify(value)));
     assertAccountDataWritable(owner);
@@ -67,6 +73,7 @@ export async function claimPersonalizationDraft(email: string, owner: string): P
   await savePersonalization(owner, {
     goals: draft.goals,
     employment: draft.employment,
+    ...(draft.dateOfBirth ? { dateOfBirth: draft.dateOfBirth } : {}),
     stage: draft.stage,
     completed: false,
   });
@@ -77,7 +84,7 @@ export async function claimPersonalizationDraft(email: string, owner: string): P
 export async function finishPersonalization(email: string, owner: string) {
   const draft = await loadPersonalization(draftOwner(email));
   const existing = await AsyncStorage.getItem(personalizationKey(owner));
-  await savePersonalization(owner, { ...(existing ? {} : { goals: draft.goals, employment: draft.employment }), completed: true, stage: "complete" });
+  await savePersonalization(owner, { ...(existing ? {} : { goals: draft.goals, employment: draft.employment, ...(draft.dateOfBirth ? { dateOfBirth: draft.dateOfBirth } : {}) }), completed: true, stage: "complete" });
 }
 export function firstStepForGoals(goals: readonly string[]) {
   if (goals[0] === "save_money") return { title: "Start with a savings goal", copy: "Choose a goal that matters to you. Build it at your own pace.", route: "/savingsprogress" };

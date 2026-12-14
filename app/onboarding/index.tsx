@@ -5,6 +5,7 @@ import { onboardingIndexTarget } from "../../src/onboarding/access";
 import { useAppStore } from "../../src/store";
 
 const stageRoutes = {
+  birthday: "/onboarding/birthday",
   goals: "/onboarding/goals",
   job: "/onboarding/job",
   pin: "/onboarding/pin",

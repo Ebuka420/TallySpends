@@ -8,7 +8,7 @@ const React = require('react');
 
 // Execute the real component with deterministic hook/effect and UI-clock adapters.
 // This exercises lifecycle decisions, not native frame rate or SVG rendering.
-function harness({ reduced = false, destinationReady = false } = {}) {
+function harness({ reduced = false, destinationReady = false, targetMark = null, expectsMark = false } = {}) {
   let slots = [], cursor = 0, dirty = true, tree, effects = [], calls = 0, hides = 0, reveals = 0;
   let motion = reduced, appListener;
   const timers = new Map(), frames = new Map(), animations = new Set();
@@ -63,7 +63,7 @@ function harness({ reduced = false, destinationReady = false } = {}) {
     return m.exports;
   }
   const Component = load(path.resolve(__dirname, '../../components/StartupScreen.tsx')).default;
-  const props = { dark: false, destinationReady, onReady: () => calls++, onRevealDestination: () => reveals++, onLayout: async () => { hides++; } };
+  const props = { dark: false, destinationReady, targetMark, expectsMark, onReady: () => calls++, onRevealDestination: () => reveals++, onLayout: async () => { hides++; } };
   function render() {
     let loops = 0;
     while (dirty) {
@@ -79,11 +79,13 @@ function harness({ reduced = false, destinationReady = false } = {}) {
   }
   return {
     render, complete,
+    contains(type) { return !!find(tree, type); },
     async start({ asset = true } = {}) {
       render().props.onLayout(); if (asset) find(tree, 'LaunchMark').props.onLoad(); render();
       for (const [id, fn] of frames) { frames.delete(id); fn(); }
       await Promise.resolve(); await Promise.resolve(); render();
     },
+    measure(target) { props.targetMark = target; dirty = true; render(); },
     ready(value = true) { props.destinationReady = value; dirty = true; render(); },
     async reduce(value) { motion = value; dirty = true; render(); await Promise.resolve(); render(); },
     app(state) { appListener(state); render(); },
@@ -93,6 +95,20 @@ function harness({ reduced = false, destinationReady = false } = {}) {
     get calls() { return calls; }, get hides() { return hides; }, get reveals() { return reveals; }, get pending() { return animations.size + timers.size + frames.size; },
   };
 }
+
+test('the splash stays logo-only during formation, slow startup and handoff', async () => {
+  const h = harness({ expectsMark: true });
+  await h.start();
+  const check = () => {
+    assert.equal(h.contains('LaunchMark'), true);
+    assert.equal(h.contains('AnimatedText'), false);
+    assert.equal(h.contains('Text'), false);
+  };
+  check();
+  h.complete(2540); h.timer(5000); check();
+  h.measure({ x: 120, y: 140, size: 122 }); h.ready(); check();
+  h.complete(620); h.unmount();
+});
 
 test('fast initialization does not remove the opaque splash before formation and the exit finish', async () => {
   const h = harness({ destinationReady: true }); await h.start();
@@ -181,11 +197,11 @@ test('actual navigation guards keep first-run, signed-out, locked and unlocked d
     visit(m.exports.navigationForTest(props)); return found;
   }
   assert.deepEqual(routes({ isAuthenticated: false, introSeen: false, topLevelGroup: '(tabs)' }), ['intro']);
-  assert.deepEqual(routes({ isAuthenticated: false, introSeen: true, topLevelGroup: '(tabs)' }), ['auth']);
+  assert.deepEqual(routes({ isAuthenticated: false, introSeen: true, topLevelGroup: '(tabs)' }), ['login', 'signup', 'auth']);
   token = 'session'; setupIncomplete = true;
-  assert.deepEqual(routes({ isAuthenticated: false, introSeen: true, topLevelGroup: '(tabs)' }), ['auth', 'verify-email']);
+  assert.deepEqual(routes({ isAuthenticated: false, introSeen: true, topLevelGroup: '(tabs)' }), ['login', 'signup', 'auth', 'verify-email']);
   emailVerified = true;
-  assert.deepEqual(routes({ isAuthenticated: false, introSeen: true, topLevelGroup: '(tabs)' }), ['auth', 'verify-email', 'onboarding']);
+  assert.deepEqual(routes({ isAuthenticated: false, introSeen: true, topLevelGroup: '(tabs)' }), ['login', 'signup', 'auth', 'verify-email', 'onboarding']);
   assert.deepEqual(routes({ isAuthenticated: true, introSeen: true, topLevelGroup: '(tabs)' }), ['unlock']);
   assert.deepEqual(routes({ isAuthenticated: true, introSeen: false, topLevelGroup: 'wallet' }), ['unlock']);
   unlocked = true;
@@ -197,5 +213,40 @@ test('actual navigation guards keep first-run, signed-out, locked and unlocked d
   assert.ok(!routes({ isAuthenticated: true, introSeen: true, topLevelGroup: 'verify-email' }).includes('onboarding'));
   // Stale unlocked state cannot grant access after logout.
   token = null;
-  assert.deepEqual(routes({ isAuthenticated: false, introSeen: true, topLevelGroup: 'wallet' }), ['auth']);
+  assert.deepEqual(routes({ isAuthenticated: false, introSeen: true, topLevelGroup: 'wallet' }), ['login', 'signup', 'auth']);
+});
+
+test('a measured onboarding logo receives the full handoff after formation', async () => {
+  const h = harness({ destinationReady: true, expectsMark: true, targetMark: { x: 140, y: 120, size: 100 } });
+  await h.start(); h.complete(2540);
+  assert.equal(h.calls, 0); assert.equal(h.reveals, 1);
+  assert.equal(h.hasAnimation(620), true);
+  h.complete(620); assert.equal(h.calls, 1); h.unmount();
+});
+test('reduced motion skips the travel to a measured destination', async () => {
+  const h = harness({ destinationReady: false, reduced: true, expectsMark: true, targetMark: { x: 140, y: 120, size: 100 } });
+  await h.start(); h.ready(); h.complete(0); assert.equal(h.calls, 1); h.unmount();
+});
+
+test('the handoff waits for a late logo measurement without replaying formation', async () => {
+  const h = harness({ destinationReady: true, expectsMark: true });
+  await h.start(); h.complete(2540);
+  assert.equal(h.reveals, 0);
+  h.measure({ x: 90, y: 140, size: 110 });
+  assert.equal(h.reveals, 1);
+  h.complete(620); assert.equal(h.calls, 1); h.unmount();
+});
+test('the splash falls back to a fade if the destination logo cannot be measured', async () => {
+  const h = harness({ destinationReady: true, expectsMark: true });
+  await h.start(); h.complete(2540); h.timer(850);
+  h.complete(300); assert.equal(h.calls, 1); h.unmount();
+});
+test('PIN entry uses the same 620 ms logo handoff as onboarding instead of a fade', async () => {
+  const h = harness({ destinationReady: true, targetMark: { x: 110, y: 150, size: 64 } });
+  await h.start(); h.complete(2540);
+  assert.equal(h.reveals, 1);
+  assert.equal(h.calls, 0);
+  assert.equal(h.hasAnimation(300), false);
+  h.complete(620);
+  assert.equal(h.calls, 1); h.unmount();
 });

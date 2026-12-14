@@ -32,4 +32,4 @@ export async function completeIntro() {
   catch { throw new Error("Couldn't save your introduction preference. Please try again."); }
   publish({ ready: true, seen: true, error: "" });
 }
-export const introAuthRoute = (mode: "login" | "signup") => ({ pathname: "/auth" as const, params: { mode } });
+export const introAuthRoute = (mode: "login" | "signup") => (mode === "signup" ? "/signup" as const : "/login" as const);

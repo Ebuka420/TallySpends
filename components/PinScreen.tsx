@@ -4,15 +4,14 @@ import { ActivityIndicator, Animated, AppState, Image, Pressable, ScrollView, St
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useReducedMotion } from "./AuthBackdrop";
 import type { ThemePalette } from "../src/theme";
-import { SetupBackground } from "./onboarding/SetupFrame";
 import { StatusBar } from "expo-status-bar";
 import PasswordRecoveryForm from "./PasswordRecoveryForm";
 import { MotionReveal } from "../src/motion/Motion";
 import { AUTH_STAGES } from "../src/motion/tokens";
 import { useLaunchPresentation } from "../src/startup/LaunchPresentation";
 
-export default function PinScreen({ theme, setup = false, transfer = false, biometric = false, onboarding = false, accountEmail = "", onBiometric, onSubmit, onRecover, onCancel, onSignOut }: {
-  theme: ThemePalette; setup?: boolean; transfer?: boolean; biometric?: boolean; onboarding?: boolean;
+export default function PinScreen({ theme, setup = false, transfer = false, biometric = false, onboarding = false, preview = false, accountEmail = "", onBiometric, onSubmit, onRecover, onCancel, onSignOut }: {
+  theme: ThemePalette; setup?: boolean; transfer?: boolean; biometric?: boolean; onboarding?: boolean; preview?: boolean;
   accountEmail?: string;
   onBiometric?: () => Promise<void>; onSubmit: (pin: string, reset: boolean) => Promise<void>;
   onRecover?: (password: string) => Promise<void>; onCancel?: () => void; onSignOut?: () => void;
@@ -27,7 +26,7 @@ export default function PinScreen({ theme, setup = false, transfer = false, biom
   const [error, setError] = useState("");
   const locked = useRef(false);
   const reduced = useReducedMotion();
-  const { revealed, onMarkLayout } = useLaunchPresentation();
+  const { revealed, landing, onMarkLayout } = useLaunchPresentation();
   const mark = useRef<ComponentRef<typeof View>>(null);
   const measureMark = () => mark.current?.measureInWindow((x, y, width) => {
     if ([x, y, width].every(Number.isFinite) && width > 0) onMarkLayout?.({ x, y, size: width });
@@ -67,11 +66,11 @@ export default function PinScreen({ theme, setup = false, transfer = false, biom
     </ScrollView>
   </SafeAreaView>;
   return <SafeAreaView onLayout={measureMark} style={{ flex: 1, backgroundColor: theme.background }}>
-    {onboarding && <><StatusBar style="dark" /><SetupBackground step={3} /></>}
+    {onboarding && <StatusBar style="dark" />}
     <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
-      {onboarding && <Text style={[s.brand, { color: theme.textSecondary, textAlign: "center" }]}>SETUP 3 OF 4</Text>}
+      {onboarding && <Text style={[s.brand, { color: theme.textSecondary, textAlign: "center" }]}>SETUP 4 OF 5</Text>}
       <View style={{ alignItems: "center", gap: 18 }}>
-        <MotionReveal visible={revealed} distance={0} delay={AUTH_STAGES.identity}><View style={s.mark}><View ref={mark} collapsable={false} onLayout={measureMark} style={{ width: 64, height: 64 }}><Image source={require("../assets/images/splash-mark-dark.png")} resizeMode="contain" accessibilityLabel="TallySpends logo" style={{ width: 64, height: 64, tintColor: theme.accent }} /></View></View></MotionReveal>
+        <MotionReveal visible={revealed} distance={0} delay={AUTH_STAGES.identity}><View style={s.mark}><View ref={mark} collapsable={false} onLayout={measureMark} style={{ width: 64, height: 64 }}><Image source={require("../assets/images/splash-mark-dark.png")} resizeMode="contain" accessibilityLabel="TallySpends logo" style={{ width: 64, height: 64, tintColor: theme.accent, opacity: landing ? 0 : 1 }} /></View></View></MotionReveal>
         <MotionReveal visible={revealed} delay={AUTH_STAGES.heading} style={{ alignItems: "center", gap: 18 }}>
         <Text style={[s.brand, { color: theme.accent }]}>TALLYSPENDS</Text>
         <Text style={[s.title, { color: theme.textPrimary }]}>{recovery ? "Forgot your PIN?" : setup || reset ? first ? "Confirm your PIN" : "Create your PIN" : transfer ? "Confirm it's you" : "Welcome back"}</Text>
@@ -92,7 +91,7 @@ export default function PinScreen({ theme, setup = false, transfer = false, biom
         </Animated.View></MotionReveal>
         <MotionReveal visible={revealed} delay={AUTH_STAGES.keypad} style={s.keypad}>{["1", "2", "3", "4", "5", "6", "7", "8", "9", "bio", "0", "delete"].map(value => <Pressable key={value} accessibilityRole="button"
           accessibilityLabel={value === "delete" ? "Delete last digit" : value === "bio" ? "Use Face ID or fingerprint" : value}
-          disabled={busy || (value === "bio" && (!biometric || setup || reset))}
+          disabled={preview || busy || (value === "bio" && (!biometric || setup || reset))}
           onPress={() => value === "delete" ? setPin(pin.slice(0, -1)) : value === "bio" ? void run(async () => { await onBiometric?.(); }) : submit((pin + value).slice(0, 6))}
           style={({ pressed }) => [s.key, { backgroundColor: pressed ? theme.accentSoft : "transparent" }]}>
           {value === "delete" ? <Ionicons name="backspace-outline" size={25} color={theme.textPrimary} /> : value === "bio" ? biometric && !setup && !reset && <Ionicons name="finger-print" size={29} color={theme.accent} /> : <Text style={{ color: theme.textPrimary, fontSize: 28, fontWeight: "500" }}>{value}</Text>}

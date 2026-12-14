@@ -207,6 +207,7 @@ function RootLayoutContent() {
   }, []);
   useEffect(() => () => cancelAnimationFrame(destinationFrame.current), []);
   const topLevelGroup = String(segments[0] || "");
+  const hasLaunchMark = topLevelGroup === "unlock" || topLevelGroup === "intro";
 
   useEffect(() => {
     if (!isAuthenticated) void signOutPurchases();
@@ -227,7 +228,8 @@ function RootLayoutContent() {
     <LaunchPresentation.Provider
       value={{
         revealed: introComplete || authRevealed,
-        onMarkLayout: registerLaunchTarget,
+        landing: !introComplete && hasLaunchMark && !!launchTarget,
+        onMarkLayout: introComplete ? undefined : registerLaunchTarget,
       }}
     >
       <View
@@ -317,7 +319,8 @@ function RootLayoutContent() {
         {!introComplete && (
           <StartupScreen
             dark={launchDark}
-            targetMark={topLevelGroup === "unlock" ? launchTarget : null}
+            expectsMark={!iconError && (hasLaunchMark || (!isAuthenticated && !productIntro.seen))}
+            targetMark={hasLaunchMark ? launchTarget : null}
             onRevealDestination={revealDestination}
             destinationReady={destinationReady && (appReady || iconError)}
             onReady={finishIntro}
@@ -480,6 +483,8 @@ function AppNavigation({
             />
           </Stack.Protected>
           <Stack.Protected guard={!isAuthenticated && introSeen}>
+            <Stack.Screen name="login" options={{ animation: "none", gestureEnabled: false }} />
+            <Stack.Screen name="signup" options={{ animation: reduced ? "none" : "fade", gestureEnabled: false }} />
             <Stack.Screen
               name="auth"
               options={{ animation: "none", gestureEnabled: false }}

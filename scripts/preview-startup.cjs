@@ -38,14 +38,13 @@ const frames = [[200, false], [600, false], [1150, false], [1700, false], [2190,
 const cards = frames.map(([time, dark], i) => {
   const theme = THEME_PALETTES.aurora.light;
   const mark = renderToStaticMarkup(React.createElement(Mark, { clock: { value: time }, size: 150, dark, onLoad() {} }), { identifierPrefix: 'frame' + i });
-  const name = revealAt(time, LAUNCH.wordmarkStart, LAUNCH.wordmarkDuration);
   const seedOpacity = revealAt(time, 0, 200) * (1 - revealAt(time, 1000, 300));
   const seedX = 150 * (28 / 288) * revealAt(time, 480, 520);
   const seedY = 150 * (5 / 288) * revealAt(time, 480, 520);
-  return `<article style="background:${dark ? LAUNCH.dark : LAUNCH.light};color:${theme.textPrimary}"><div class="composition"><div class="mark">${mark}<i style="background:${theme.accent};opacity:${seedOpacity};transform:translate(${seedX}px,${seedY}px)"></i></div><div class="mask"><strong style="opacity:${name};transform:translateY(${16 * (1 - name)}px)">TallySpends</strong></div></div><small>${time} ms · ${dark ? 'Dark app preference / white launch' : 'White launch'}</small></article>`;
+  return `<article style="background:${dark ? LAUNCH.dark : LAUNCH.light};color:${theme.textPrimary}"><div class="composition"><div class="mark">${mark}<i style="background:${theme.accent};opacity:${seedOpacity};transform:translate(${seedX}px,${seedY}px)"></i></div></div><small>${time} ms · ${dark ? 'Dark app preference / white launch' : 'White launch'}</small></article>`;
 }).join('');
 const html = `<!doctype html><html><meta charset="utf-8"><title>TallySpends launch storyboard</title><style>
-*{box-sizing:border-box}body{margin:0;padding:24px;background:#e5e2e8;color:#28232d;font-family:system-ui,sans-serif}h1{font-size:20px;margin:0 0 8px}p{font-size:13px;margin:0 0 22px}main{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}article{height:265px;border-radius:18px;position:relative;display:grid;place-items:center}.composition{display:flex;align-items:center;flex-direction:column}.mark{position:relative;height:150px}i{position:absolute;left:calc(50% - 4px);top:calc(50% - 4px);width:8px;height:8px;border-radius:50%}.mask{overflow:hidden;padding:4px 0}strong{display:block;font-size:26px;line-height:36px;font-weight:800;letter-spacing:-.8px}small{position:absolute;bottom:12px;left:18px;font-size:11px;opacity:.6}
+*{box-sizing:border-box}body{margin:0;padding:24px;background:#e5e2e8;color:#28232d;font-family:system-ui,sans-serif}h1{font-size:20px;margin:0 0 8px}p{font-size:13px;margin:0 0 22px}main{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}article{height:265px;border-radius:18px;position:relative;display:grid;place-items:center}.composition{display:flex;align-items:center;flex-direction:column}.mark{position:relative;height:150px}i{position:absolute;left:calc(50% - 4px);top:calc(50% - 4px);width:8px;height:8px;border-radius:50%}small{position:absolute;bottom:12px;left:18px;font-size:11px;opacity:.6}
 </style><h1>TallySpends · Launch study</h1><p>Frames rendered from AnimatedLaunchMark.tsx and the original master. Native motion and handoff require device QA.</p><main>${cards}</main></html>`;
 const output = path.join(root, '.expo/startup-preview.html');
 fs.mkdirSync(path.dirname(output), { recursive: true }); fs.writeFileSync(output, html);

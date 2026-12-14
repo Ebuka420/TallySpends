@@ -9,7 +9,7 @@ export default function BrandMark({ size = 64, palette }: { size?: number; dark?
   const active = useThemeTokens();
   const theme = palette ?? active;
   const id = useId().replace(/[^a-zA-Z0-9]/g, "");
-  return <Svg width={size} height={size} viewBox="0 0 288 288" style={{ flexShrink: 0 }} accessible={false}>
+  return <Svg width={size} height={size} viewBox="0 0 288 288" style={{ flexShrink: 0 }} aria-hidden={true}>
     <Defs>
       <Mask id={`${id}mask`} x={0} y={0} width={288} height={288} maskUnits="userSpaceOnUse" maskType="alpha">
         <Image href={require("../assets/images/splash-mark-dark.png")} x={0} y={0} width={288} height={288} preserveAspectRatio="xMidYMid meet" />

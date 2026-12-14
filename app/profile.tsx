@@ -15,7 +15,7 @@ import { TutorialTarget } from "../components/SmartCoachTutorialLayer";
 export default function ProfileScreen() {
   const router = useRouter();
   const { profileImage, setProfileImage, profileFullName, profilePhoneNumber, profileEmail,
-    profileGender, profileDob, profileAddress, profileTallyTag, theme, profileLoading, profileSaving, profileUploadProgress, profileError } = useAppStore();
+    profileGender, profileDob, personalization, profileAddress, profileTallyTag, theme, profileLoading, profileSaving, profileUploadProgress, profileError } = useAppStore();
   const styles = getStyles(theme);
   const subscription = React.useSyncExternalStore(subscribeSubscription, getSubscriptionSnapshot, getSubscriptionSnapshot);
   const imageLock = useRef(false);
@@ -52,7 +52,7 @@ export default function ProfileScreen() {
     { label: "Username", value: profileTallyTag },
     { label: "Mobile Number", value: profilePhoneNumber },
     { label: "Gender", value: profileGender },
-    { label: "Date of Birth", value: profileDob },
+    { label: "Date of Birth", value: profileDob || (personalization.dateOfBirth && personalization.dateOfBirth + " (this device)") },
     { label: "Email", value: profileEmail },
     { label: "Address", value: profileAddress },
   ];

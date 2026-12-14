@@ -62,6 +62,13 @@ const MENU_ITEMS = [
     route: "/invitation",
   },
   {
+    id: "replay-onboarding",
+    title: "Replay onboarding",
+    subtitle: "Preview the welcome screens and setup without changing your account.",
+    icon: "play-circle-outline",
+    route: "/intro-preview",
+  },
+  {
     id: "rate-us",
     title: "Rate Us",
     subtitle: "Enjoying the app? Rate us on the App Store.",

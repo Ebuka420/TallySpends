@@ -153,7 +153,7 @@ export function useAppStore() {
     return () => { alive = false; };
   }, [accountProfile.scope]);
   const safeSetupOwner = setupOwner && setupOwner === accountProfile.scope ? setupOwner : null;
-    const setupLoading = !!accountProfile.scope && !safeSetupOwner;
+  const setupLoading = !!accountProfile.scope && !safeSetupOwner;
   const getCurrentPersonalization = useCallback(() => getPersonalization(safeSetupOwner), [safeSetupOwner]);
   const personalization = useSyncExternalStore(subscribePersonalization, getCurrentPersonalization, getCurrentPersonalization);
   const setupIncomplete = hasSavedPersonalization(safeSetupOwner) && !personalization.completed;
@@ -424,6 +424,14 @@ const loadData = useCallback(async () => {
     }
   }, [login]);
 
+  const preferencesReady = !!safeSetupOwner && (setupIncomplete || isAuthenticated);
+  const savePreferences = async (patch: { goals: string[] } | { employment: string | null }) => {
+    if (!safeSetupOwner || !preferencesReady) throw new Error("Sign in again to update your preferences.");
+    await validateOnboardingSession();
+    // Returning accounts without a saved setup must stay out of first-time onboarding.
+    await savePersonalization(safeSetupOwner, setupIncomplete ? patch : { ...patch, completed: true, stage: "complete" });
+  };
+
   const setUsername = useCallback(async (value: string) => { await updateAccountProfile({ tallyTag: value.replace(/^@+/, "").trim() }, undefined, accountProfile.scope); }, [accountProfile.scope]);
   const setProfileFullName = useCallback(async (value: string) => { await updateAccountProfile({ fullName: value }, undefined, accountProfile.scope); }, [accountProfile.scope]);
   const setProfilePhoneNumber = useCallback(async (value: string) => { await updateAccountProfile({ phoneNumber: value }, undefined, accountProfile.scope); }, [accountProfile.scope]);
@@ -597,22 +605,20 @@ const loadData = useCallback(async () => {
     onboardingStage: personalization.stage,
     setupError,
     validateOnboardingSession,
-    saveSetupStage: async (stage: "goals" | "job" | "pin" | "complete") => {
+    saveSetupStage: async (stage: "birthday" | "goals" | "job" | "pin" | "complete") => {
       if (!safeSetupOwner || !setupIncomplete) throw new Error("Sign in again to continue account setup.");
       await validateOnboardingSession();
       await savePersonalization(safeSetupOwner, { stage });
     },
-    setOnboardingGoals: async (goals: string[]) => {
+    saveOnboardingBirthday: async (dateOfBirth: string) => {
       if (!safeSetupOwner || !setupIncomplete) throw new Error("Sign in again to continue account setup.");
       await validateOnboardingSession();
-      await savePersonalization(safeSetupOwner, { goals });
+      await savePersonalization(safeSetupOwner, { dateOfBirth, stage: "job" });
     },
+    preferencesReady,
+    setOnboardingGoals: (goals: string[]) => savePreferences({ goals }),
     employmentStatus,
-    setEmploymentStatus: async (status: string | null) => {
-      if (!safeSetupOwner || !setupIncomplete) throw new Error("Sign in again to continue account setup.");
-      await validateOnboardingSession();
-      await savePersonalization(safeSetupOwner, { employment: status });
-    },
+    setEmploymentStatus: (employment: string | null) => savePreferences({ employment }),
     configureOnboardingPin: async (pin: string) => {
       if (!safeSetupOwner || !setupIncomplete) throw new Error("Sign in again to set your app PIN.");
       await validateOnboardingSession();

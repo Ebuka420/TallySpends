@@ -46,9 +46,9 @@ test('read errors remain actionable and do not leave startup waiting forever', a
   await intro.completeIntro();
   assert.equal(intro.getIntroSnapshot().error, '');
 });
-test('both CTAs use the existing authentication route with the correct initial mode', () => {
+test('introduction CTAs open separate sign-up and login screens', () => {
   const { intro } = fresh();
-  assert.deepEqual(intro.introAuthRoute('signup'), { pathname: '/auth', params: { mode: 'signup' } });
-  assert.deepEqual(intro.introAuthRoute('login'), { pathname: '/auth', params: { mode: 'login' } });
+  assert.deepEqual(intro.introAuthRoute('signup'), '/signup');
+  assert.deepEqual(intro.introAuthRoute('login'), '/login');
   assert.equal(intro.INTRO_PAGES.length, 4);
 });

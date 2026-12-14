@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppState, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { AppState, StyleSheet, useWindowDimensions, View } from "react-native";
 import Animated, { cancelAnimation, Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { StatusBar } from "expo-status-bar";
@@ -12,8 +12,9 @@ import type { LaunchMarkTarget } from "../src/startup/LaunchPresentation";
 export const LAUNCH_BACKGROUND = LAUNCH.light;
 export const LAUNCH_BACKGROUND_DARK = LAUNCH.dark;
 
-export default function StartupScreen({ destinationReady, onReady, onLayout, targetMark, onRevealDestination }: {
+export default function StartupScreen({ destinationReady, onReady, onLayout, targetMark, expectsMark = false, onRevealDestination }: {
   dark: boolean;
+  expectsMark?: boolean;
   destinationReady: boolean;
   onReady: () => void;
   onLayout: () => Promise<void>;
@@ -28,7 +29,7 @@ export default function StartupScreen({ destinationReady, onReady, onLayout, tar
   const [assetReady, setAssetReady] = useState(false);
   const [started, setStarted] = useState(false);
   const [formed, setFormed] = useState(false);
-  const [slow, setSlow] = useState(false);
+  const [measurementExpired, setMeasurementExpired] = useState(false);
   const clock = useSharedValue(0);
   const scale = useSharedValue(.965);
   const opacity = useSharedValue(1);
@@ -84,18 +85,17 @@ export default function StartupScreen({ destinationReady, onReady, onLayout, tar
   useEffect(() => {
     if (!destinationReady) { opacity.value = 1; return; }
     if (!started || !formed) return;
+    // The intro or PIN screen can mount after the navigator reports readiness.
+    if (expectsMark && !targetMark && !reduced && !measurementExpired) {
+      const timeout = setTimeout(() => setMeasurementExpired(true), 850);
+      return () => clearTimeout(timeout);
+    }
     onRevealDestination?.();
-    opacity.value = withTiming(0, { duration: reduced ? 0 : LAUNCH.exit, easing: Easing.inOut(Easing.cubic) }, finished => {
+    opacity.value = withTiming(0, { duration: reduced ? 0 : targetMark ? LAUNCH.handoff : LAUNCH.exit, easing: Easing.inOut(Easing.cubic) }, finished => {
       if (finished) scheduleOnRN(finish);
     });
     return () => cancelAnimation(opacity);
-  }, [started, formed, destinationReady, reduced, opacity, finish, onRevealDestination]);
-
-  useEffect(() => {
-    if (destinationReady) return;
-    const timer = setTimeout(() => setSlow(true), 5000);
-    return () => clearTimeout(timer);
-  }, [destinationReady]);
+  }, [started, formed, destinationReady, reduced, opacity, finish, onRevealDestination, targetMark, expectsMark, measurementExpired]);
 
   const screenStyle = useAnimatedStyle(() => ({ opacity: opacity.value }));
   const targetX = targetMark ? targetMark.x + targetMark.size / 2 - width / 2 : 0;
@@ -103,7 +103,7 @@ export default function StartupScreen({ destinationReady, onReady, onLayout, tar
   const targetScale = targetMark ? targetMark.size / markSize : 1;
   const markStyle = useAnimatedStyle(() => {
     const p = reduced ? 0 : 1 - opacity.value;
-    return { transform: [{ translateX: targetX * p }, { translateY: targetY * p }, { scale: scale.value * (1 + (targetScale - 1) * p) }] };
+    return { opacity: targetMark && !reduced ? 1 : opacity.value, transform: [{ translateX: targetX * p }, { translateY: targetY * p }, { scale: scale.value * (1 + (targetScale - 1) * p) }] };
   });
   const seedStyle = useAnimatedStyle(() => ({
     opacity: revealAt(clock.value, 0, 200) * (1 - revealAt(clock.value, 1000, 300)) * (started ? 1 : 0),
@@ -113,31 +113,21 @@ export default function StartupScreen({ destinationReady, onReady, onLayout, tar
       { scale: .7 + .3 * revealAt(clock.value, 0, 360) },
     ],
   }));
-  const nameStyle = useAnimatedStyle(() => ({
-    opacity: revealAt(clock.value, LAUNCH.wordmarkStart, LAUNCH.wordmarkDuration) * opacity.value * opacity.value,
-    transform: [{ translateY: 16 * (1 - revealAt(clock.value, LAUNCH.wordmarkStart, LAUNCH.wordmarkDuration)) }],
-  }));
 
-  return <Animated.View onLayout={() => setLaidOut(true)} style={[StyleSheet.absoluteFill, styles.screen, { backgroundColor: LAUNCH.light }, screenStyle]}
+  return <Animated.View onLayout={() => setLaidOut(true)} style={[StyleSheet.absoluteFill, styles.screen]}
     accessibilityViewIsModal accessible accessibilityLabel="TallySpends is starting" accessibilityState={{ busy: true }}>
+    <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: LAUNCH.light }, screenStyle]} />
     <StatusBar style="dark" />
     <View style={{ width: markSize, height: markSize }}>
       <Animated.View style={[StyleSheet.absoluteFill, markStyle]}>
         <AnimatedLaunchMark clock={clock} size={markSize} dark={false} onLoad={loaded} />
       </Animated.View>
       <Animated.View style={[styles.seed, { backgroundColor: theme.accent }, seedStyle]} />
-      <View style={[styles.nameMask, { top: markSize + 10, width: Math.max(260, width - 48) }]}>
-        <Animated.Text allowFontScaling={false} style={[styles.name, { color: theme.textPrimary }, nameStyle]}>TallySpends</Animated.Text>
-      </View>
     </View>
-    {slow && !destinationReady && <Text accessibilityLiveRegion="polite" style={[styles.waiting, { color: theme.textSecondary }]}>Preparing your app…</Text>}
   </Animated.View>;
 }
 
 const styles = StyleSheet.create({
   screen: { alignItems: "center", justifyContent: "center", zIndex: 100 },
   seed: { position: "absolute", width: 8, height: 8, borderRadius: 4, top: "50%", left: "50%", marginTop: -4, marginLeft: -4 },
-  nameMask: { position: "absolute", alignSelf: "center", overflow: "hidden", paddingBottom: 4 },
-  name: { fontSize: 32, lineHeight: 42, fontWeight: "800", letterSpacing: -.8, textAlign: "center" },
-  waiting: { position: "absolute", bottom: "12%", fontSize: 13 },
 });

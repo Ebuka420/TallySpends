@@ -1,14 +1,14 @@
 # Product introduction
 
-Both product introduction (including Replay Introduction) and post-signup setup
+Both the product introduction and post-signup setup
 now use the fixed light Aurora Violet brand in brand.ts, independent of selected
 themes or Light/Dark/System preferences. This does not change saved app settings.
 Background atmosphere, logo gradients and motion also use this fixed identity.
-Employment, goals, PIN and completion share the introduction's visual language;
+Birthday, employment, goals, PIN and completion share the introduction's visual language;
 form content scrolls while Continue/Get Started remains outside entrance effects.
 The onboarding folder has a nested layout under the root's authenticated-session guard.
 Failed preference writes remain actionable and cannot advance setup.
-Login and registration authenticate with the backend on the auth screen before
+Login and registration authenticate with the backend on their respective screens before
 account setup is available. New registrations keep their backend session while
 verifying email and completing setup, but onboarding routes require confirmed
 email status. Passwords are never saved in onboarding state. Onboarding progress
@@ -18,10 +18,9 @@ The current API contract has no onboarding-status or preference-persistence
 endpoint. The six-digit PIN is stored in SecureStore for that account.
 
 Verify a fresh install sees introduction before auth, skip/complete stays saved,
-then signup proceeds email verification > employment > goals > six-digit PIN >
+then signup proceeds email verification > birthday > employment > goals > six-digit PIN >
 completion > dashboard > first-time tutorial. Test with
-large text and a small phone. Replay Introduction should look the same after
-changing any theme or appearance; reduce-motion disables optional ambient motion.
+large text and a small phone. The intro uses the same colors for every theme. Reduced motion disables ambient motion.
 Run brand.test.cjs, intro.test.cjs and completion.test.cjs for the brand boundary,
 first-visit/persistence behavior and completion/retry checks.
 
@@ -55,10 +54,7 @@ The login/signup and account-setup routes are unavailable until that preference
 is completed or skipped, so a fresh visitor cannot bypass the introduction by
 opening an auth route directly.
 Authenticated users keep the existing PIN/security routing and skip the automatic introduction.
-They can replay the same design from Settings > About > Replay introduction.
-`app/intro-preview.tsx` is protected by authentication and the unlocked security
-gate. Preview exits return to the app without changing either completion flag
-or navigating to authentication. The floating coach is hidden during preview.
+More > Replay onboarding opens the protected /intro-preview route. The replay uses the same splash, introduction, account forms and setup views with temporary local choices. It skips verification, disables credential and PIN entry, and returns to More without changing account state.
 AsyncStorage key `ts_product_intro_v1` is set to `1` after Get Started, Skip, or
 the sign-in action. Existing `ts_onboarding_completed=true` also bypasses the
 introduction, without changing or deleting that account-setup flag. Storage
@@ -67,10 +63,10 @@ mounted while saving/navigating so persistence cannot unmount the CTA before its
 authentication destination is selected. A completed direct intro link redirects
 to login; Android Back cannot return to it after leaving.
 
-Get Started replaces the route with `/auth?mode=signup`. Skip and “I already have
-an account” use `/auth?mode=login`. `app/auth.tsx` validates and submits login or
+Get Started replaces the route with `/signup`. Skip and “I already have
+an account” use `/login`. `components/AuthScreen.tsx` validates and submits login or
 registration immediately, handles backend errors on that page, and establishes
-the returned session before routing. New users verify email before employment,
+the returned session before routing. New users verify email before optional full date of birth, employment,
 goals, secure six-digit PIN setup and “You're all set.” Returning users with
 explicitly saved incomplete setup unlock first and resume its saved stage;
 completed users go to the dashboard. A signup restarted before PIN creation
@@ -87,17 +83,34 @@ descriptive illustration to screen readers; offscreen pages are hidden from the
 accessibility tree. Real navigation is separate from decorative mock cards.
 
 Run `node src/onboarding/intro.test.cjs` for persistence, legacy-account bypass,
-failed read/write handling, and auth-route contract checks. The repository's
-existing ESLint configuration is reused; its missing development packages were
-restored for validation. Whole-project TypeScript currently includes the existing
-inactive `appp` copy, with its two unrelated absoluteFillObject errors.
-The onboarding files and auth entry pass ESLint; linting the root layout also
-reports its existing icon-loader effect update and JSX apostrophe errors.
+failed read/write handling, and auth-route contract checks. Run the startup and replay tests to check the logo transitions and preview isolation.
 
 Physical-device acceptance remains required: fresh app data opens the story;
 existing signed-in/completed users bypass it; swipe/Next/progress/Skip/Back all
-work; both CTAs select the proper auth tab; completion survives restart; safe
+work; both CTAs open the right authentication screen; completion survives restart; safe
 areas, large fonts, screen readers, reduce motion, landscape/tablet resizing,
 background/resume and touch feel remain correct. Measure frame rate on supported
 Android/iOS hardware; a bundle export does not establish 60 FPS. Use fresh test
 app data rather than deleting a real user's preferences or secure PIN.
+
+## Authentication and birthday design
+
+Login and sign-up have separate `/login` and `/signup` routes, linked below each
+form. `/auth` remains a compatibility redirect. Both use the fixed onboarding
+palette and retain registration validation, email verification and password recovery.
+
+The splash shows only the wallet mark. The introduction reveals its wordmark
+and copy after the wallet lands. Both account forms show the mark above a white
+card, with falling coins, naira signs and charts behind it. The symbols stay
+still with reduced motion and stop animating when the screen loses focus.
+
+The intro and PIN screen share a 620 ms logo transition with cubic easing.
+Plain login uses a fade. Reduced motion skips the travel and decorative reveals.
+
+New registrations start at `birthday`, then `job`, `goals`, `pin`, and `complete`.
+Existing saved setup stages are preserved. The birthday picker collects day,
+month, and year as `YYYY-MM-DD`, clamps month lengths and leap years, disallows
+future dates, and requires an explicit selection before saving. Skipping does
+not store the initial wheel date. The birth date is account-scoped device data in
+personalization. The profile shows it with a device label only when there is no server date.
+The profile update contract does not accept date-of-birth changes.

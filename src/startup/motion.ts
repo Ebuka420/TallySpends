@@ -1,9 +1,8 @@
 /** Milliseconds from the native-to-React handoff. Initialization never waits on this clock. */
 export const LAUNCH = {
-  light: "#FFFFFF", dark: "#FFFFFF", formation: 2540, exit: 300,
+  light: "#FFFFFF", dark: "#FFFFFF", formation: 2540, exit: 300, handoff: 620,
   walletStart: 220, walletDuration: 1020, claspStart: 850, claspDuration: 620,
   studStart: 1240, detailDuration: 340, rayDuration: 360, complete: 2050,
-  wordmarkStart: 1730, wordmarkDuration: 460,
 } as const;
 
 export function revealAt(time: number, start: number, duration: number) {

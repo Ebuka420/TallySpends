@@ -1,5 +1,5 @@
 import { useFocusEffect } from "expo-router";
-import { ReactNode, useCallback, useEffect, useState } from "react";
+import { ReactNode, useCallback, useEffect, useId, useState } from "react";
 import {
   Animated,
   AppState,
@@ -10,29 +10,38 @@ import {
   Text,
   View,
 } from "react-native";
-import Svg, { Circle, Defs, Ellipse, LinearGradient, Path, Rect, Stop } from "react-native-svg";
-
-
+import Svg, { Defs, Ellipse, LinearGradient, Path, Rect, Stop } from "react-native-svg";
+import Reanimated, { cancelAnimation, Easing as MotionEasing, useAnimatedStyle, useSharedValue, withRepeat, withTiming, type SharedValue } from "react-native-reanimated";
 import { useReducedMotion } from "../src/accessibility";
-import { useThemeTokens } from "../src/ThemeExperience";
+import { ONBOARDING_THEME as theme } from "../src/onboarding/brand";
 export { useReducedMotion } from "../src/accessibility";
-type SymbolKind = "coin" | "naira" | "bars" | "trend";
-const symbols: { kind: SymbolKind; x: number; y: number; angle: number }[] = [
-  { kind: "coin", x: 0.08, y: 0.30, angle: -30 },
-  { kind: "bars", x: 0.24, y: 0.10, angle: 0 },
-  { kind: "naira", x: 0.81, y: 0.11, angle: -24 },
-  { kind: "coin", x: 0.91, y: 0.35, angle: 34 },
-  { kind: "trend", x: 0.91, y: 0.57, angle: -12 },
-];
 
-function FinanceSymbol({ kind, color, dark }: { kind: SymbolKind; color: string; dark: boolean }) {
-  const theme = useThemeTokens();
-  if (kind === "naira") return <Text style={[styles.naira, { color }]}>₦</Text>;
+// Leave a clear central lane for the wallet mark at every phone width.
+const symbols = [
+  { kind: "coin", x: 12, phase: 0.09, angle: -30 },
+  { kind: "bars", x: 27, phase: 0.22, angle: 8 },
+  { kind: "naira", x: 79, phase: 0.12, angle: -24 },
+  { kind: "coin", x: 94, phase: 0.28, angle: 34 },
+  { kind: "trend", x: 6, phase: 0.39, angle: -12 },
+  { kind: "naira", x: 17, phase: 0.56, angle: 16 },
+  { kind: "bars", x: 88, phase: 0.51, angle: -14 },
+  { kind: "coin", x: 7, phase: 0.73, angle: 26 },
+  { kind: "trend", x: 74, phase: 0.78, angle: 8 },
+  { kind: "naira", x: 92, phase: 0.92, angle: -18 },
+  { kind: "coin", x: 25, phase: 0.95, angle: -32 },
+  { kind: "trend", x: 90, phase: 0.02, angle: 12 },
+] as const;
+type SymbolSpec = typeof symbols[number];
+
+function FinanceSymbol({ kind }: { kind: SymbolSpec["kind"] }) {
+  const id = "coin" + useId().replace(/[^a-zA-Z0-9]/g, "");
+  const color = theme.logoMiddle;
+  if (kind === "naira") return <Text allowFontScaling={false} style={styles.naira}>₦</Text>;
   return (
     <Svg width={40} height={40} viewBox="0 0 32 32">
       {kind === "coin" ? <>
         <Defs>
-          <LinearGradient id="coin" x1="0" y1="0" x2="1" y2="1">
+          <LinearGradient id={id} x1="0" y1="0" x2="1" y2="1">
             <Stop offset="0" stopColor={theme.logoStart} />
             <Stop offset="0.5" stopColor={color} />
             <Stop offset="1" stopColor={theme.logoEnd} />
@@ -40,7 +49,7 @@ function FinanceSymbol({ kind, color, dark }: { kind: SymbolKind; color: string;
         </Defs>
         <Ellipse cx="17" cy="25" rx="10" ry="3" fill={color} opacity={0.08} />
         <Ellipse cx="17" cy="15" rx="9" ry="12" fill={color} />
-        <Ellipse cx="15" cy="14" rx="8" ry="11" fill="url(#coin)" />
+        <Ellipse cx="15" cy="14" rx="8" ry="11" fill={"url(#" + id + ")"} />
         <Ellipse cx="15" cy="14" rx="6" ry="9" fill="none" stroke={theme.logoStart} strokeWidth={0.6} opacity={0.5} />
         <Path d="M13 19 V9 L17 19 V9 M11 13 H19 M11 15 H19" fill="none" stroke={theme.accentSoft} strokeWidth={0.8} />
       </> : kind === "bars" ? <>
@@ -52,49 +61,31 @@ function FinanceSymbol({ kind, color, dark }: { kind: SymbolKind; color: string;
   );
 }
 
-function FloatingSymbol({ symbol, index, running, color, dark }: {
-  symbol: typeof symbols[number]; index: number; running: boolean; color: string; dark: boolean;
-}) {
-  const theme = useThemeTokens();
-  const duration = theme.identity.motion.ambient / 2;
-  const distance = theme.identity.motion.distance;
-  const [progress] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    if (!running) { progress.setValue(0); return; }
-    const loop = Animated.loop(Animated.sequence([
-      Animated.timing(progress, { toValue: 1, duration: duration + (index % 4) * 120, easing: Easing.inOut(Easing.sin), useNativeDriver: true, isInteraction: false }),
-      Animated.timing(progress, { toValue: 0, duration: duration + (index % 4) * 120, easing: Easing.inOut(Easing.sin), useNativeDriver: true, isInteraction: false }),
-    ]));
-    loop.start();
-    return () => loop.stop();
-  }, [running, progress, index, duration]);
-  return <Animated.View style={[
-    styles.symbol,
-    { left: `${symbol.x * 100}%`, top: `${symbol.y * 100}%`, opacity: 0.85,
+function FallingSymbol({ symbol, clock, height }: { symbol: SymbolSpec; clock: SharedValue<number>; height: number }) {
+  const motion = useAnimatedStyle(() => {
+    // Whole passes per loop keep each symbol moving continuously across resets.
+    const passes = symbol.kind === "coin" ? 3 : 2;
+    const t = (clock.value * passes + symbol.phase) % 1;
+    const drift = Math.sin(t * Math.PI * 2 + symbol.phase * Math.PI);
+    return {
+      opacity: Math.min(1, t * 13, (1 - t) * 13) * (passes === 3 ? 0.36 : 0.27),
       transform: [
-        { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [0, index % 2 ? distance : -distance] }) },
-        { translateX: progress.interpolate({ inputRange: [0, 1], outputRange: [0, index % 2 ? -distance : distance] }) },
-        { rotate: progress.interpolate({ inputRange: [0, 1], outputRange: [`${symbol.angle}deg`, `${symbol.angle + distance}deg`] }) },
-        { scaleX: progress.interpolate({ inputRange: [0, 0.5, 1], outputRange: symbol.kind === "coin" ? [1, 0.55, 1] : [1, 1.08, 1] }) },
+        { translateY: t * (height + 48) - 24 },
+        { translateX: drift * 10 },
+        { rotate: `${symbol.angle + drift * 18}deg` },
+        { scaleX: symbol.kind === "coin" ? 0.78 + 0.22 * Math.cos(t * Math.PI * 6) : 1 },
       ],
-    },
-  ]}><FinanceSymbol kind={symbol.kind} color={color} dark={dark} /></Animated.View>;
+    };
+  });
+  return <Reanimated.View style={[styles.symbol, { left: `${symbol.x}%` }, motion]}>
+    <FinanceSymbol kind={symbol.kind} />
+  </Reanimated.View>;
 }
 
-function OrbitCorner({ bottom, running, color, dark }: { bottom?: boolean; running: boolean; color: string; dark: boolean }) {
-  return <View style={[styles.corner, bottom ? styles.bottom : styles.top]}>
-    <Svg width="100%" height="100%" viewBox="0 0 390 300" preserveAspectRatio="none">
-      <Path d={bottom ? "M-60 42 C39 33 111 95 143 197 M-38 143 C43 139 83 194 111 287 M201 303 C227 193 300 118 440 106" : "M-59 -4 C42 18 98 72 119 173 M-42 128 C39 142 91 195 108 271 M287 159 C319 80 358 40 437 18 M281 300 C321 236 363 209 420 204"} stroke={color} strokeWidth={0.6} opacity={0.22} fill="none" />
-      <Path d={bottom ? "M-23 54 C65 69 104 112 133 176" : "M-25 126 C41 139 82 178 100 227"} stroke={color} strokeWidth={0.7} strokeDasharray="2 5" opacity={0.28} fill="none" />
-      {(bottom ? [[87, 90], [67, 220], [278, 192]] : [[65, 44], [25, 148], [350, 57]]).map(([x, y]) => <Circle key={`${x}-${y}`} cx={x} cy={y} r={1.2} fill={color} opacity={0.55} />)}
-    </Svg>
-    {symbols.map((symbol, index) => <FloatingSymbol key={index} symbol={bottom ? { ...symbol, x: 1 - symbol.x, y: 1 - symbol.y } : symbol} index={index + (bottom ? 5 : 0)} running={running} color={color} dark={dark} />)}
-  </View>;
-}
-
-/** Decorative only: stays behind the scroll view and never intercepts touches. */
-export default function AuthBackdrop({ color, dark }: { color: string; dark: boolean }) {
+export default function AuthBackdrop() {
   const reduced = useReducedMotion();
+  const clock = useSharedValue(0);
+  const [height, setHeight] = useState(0);
   const [focused, setFocused] = useState(false);
   const [active, setActive] = useState(AppState.currentState === "active");
   useFocusEffect(useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
@@ -103,9 +94,15 @@ export default function AuthBackdrop({ color, dark }: { color: string; dark: boo
     return () => subscription.remove();
   }, []);
   const running = focused && active && reduced === false;
-  return <View style={styles.backdrop} pointerEvents="none" accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-    <OrbitCorner running={running} color={color} dark={dark} />
-    <OrbitCorner bottom running={running} color={color} dark={dark} />
+  useEffect(() => {
+    if (!running) return;
+    clock.value = 0;
+    clock.value = withRepeat(withTiming(1, { duration: 24000, easing: MotionEasing.linear }), -1);
+    return () => cancelAnimation(clock);
+  }, [running, clock]);
+  return <View style={styles.backdrop} pointerEvents="none" accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+    onLayout={event => setHeight(event.nativeEvent.layout.height)}>
+    {height > 0 && symbols.map(symbol => <FallingSymbol key={symbol.phase} symbol={symbol} clock={clock} height={height} />)}
   </View>;
 }
 
@@ -117,8 +114,7 @@ export function AuthEntrance({ children, trigger, style, delay = 0, fromY = 0 }:
   fromY?: number;
 }) {
   const reduced = useReducedMotion();
-  const theme = useThemeTokens();
-const distance = theme.identity.motion.distance;
+  const distance = theme.identity.motion.distance;
   const [progress] = useState(() => new Animated.Value(0));
   useEffect(() => {
     if (reduced === null) return;
@@ -134,7 +130,7 @@ const distance = theme.identity.motion.distance;
     });
     entrance.start();
     return () => entrance.stop();
-  }, [trigger, reduced, progress, delay, fromY, theme.identity.motion.duration]);
+  }, [trigger, reduced, progress, delay]);
   return (
     <Animated.View style={[style, {
       opacity: progress,
@@ -146,9 +142,6 @@ const distance = theme.identity.motion.distance;
 }
 const styles = StyleSheet.create({
   backdrop: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, overflow: "hidden" },
-  corner: { position: "absolute", left: 0, right: 0, height: "34%", maxHeight: 310 },
-  top: { top: 0 },
-  bottom: { bottom: 0 },
-  symbol: { position: "absolute", width: 40, height: 40, marginLeft: -20, marginTop: -20, alignItems: "center", justifyContent: "center" },
-  naira: { fontSize: 27, fontWeight: "500" },
+  symbol: { position: "absolute", top: 0, width: 40, height: 40, marginLeft: -20, marginTop: -20, alignItems: "center", justifyContent: "center" },
+  naira: { color: theme.logoMiddle, fontSize: 27, fontWeight: "500" },
 });

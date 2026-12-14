@@ -14,14 +14,17 @@ import AnimatedBackground from "./AnimatedBackground";
 import OnboardingVisual from "./OnboardingVisual";
 import { useIntroColors, type IntroColors } from "./motion";
 import BrandMark from "../BrandMark";
+import { useLaunchPresentation } from "../../src/startup/LaunchPresentation";
 import { ONBOARDING_THEME } from "../../src/onboarding/brand";
 
 function CopyReveal({ children, progress, page, delay, reduced }: { children: ReactNode; progress: SharedValue<number>; page: number; delay: number; reduced: boolean }) {
+  const { revealed, landing } = useLaunchPresentation();
   const entered = useSharedValue(reduced || page !== 0 ? 1 : 0);
   useEffect(() => {
+    if (!revealed || landing) { entered.value = 0; return; }
     entered.value = reduced || page !== 0 ? 1 : withDelay(delay, withTiming(1, { duration: 600, easing: Easing.out(Easing.cubic) }));
     return () => cancelAnimation(entered);
-  }, [reduced, page, delay, entered]);
+  }, [reduced, page, delay, entered, revealed, landing]);
   const style = useAnimatedStyle(() => {
     const distance = Math.min(1, Math.abs(progress.value - page));
     return { opacity: entered.value * (1 - distance * 0.55), transform: [{ translateY: reduced ? 0 : (1 - entered.value) * 15 + distance * (10 + delay / 50) }] };
@@ -61,13 +64,22 @@ function Page({ index, selected, width, visualHeight, motion, reduced, progress,
   </ScrollView>;
 }
 export default function OnboardingScreen() {
+  const status = useIntroStatus();
+  return <IntroSlides status={status} />;
+}
+
+type IntroProps = { status: ReturnType<typeof useIntroStatus>; preview?: never } | {
+  status?: never;
+  preview: { open: (mode: "signup" | "login") => void; exit: () => void };
+};
+export function IntroSlides({ status, preview }: IntroProps) {
   const c = useIntroColors(); const s = getStyles(c);
   const router = useRouter();
+  const { revealed, landing } = useLaunchPresentation();
   const insets = useSafeAreaInsets();
   const { width, height, fontScale } = useWindowDimensions();
   const reducedSetting = useReducedMotion();
   const reduced = reducedSetting !== false;
-  const status = useIntroStatus();
   const [index, setIndex] = useState(0);
   const selected = useRef(0);
   const [focused, setFocused] = useState(false);
@@ -109,33 +121,34 @@ export default function OnboardingScreen() {
     if (submission.current) return;
     submission.current = true; setBusy(true); setError("");
     try {
-      await completeIntro();
+      if (!preview) await completeIntro();
       if (!reduced && alive.current) await new Promise<void>(resolve => {
         exit.set(withTiming(0, { duration: 180 }, () => { scheduleOnRN(resolve); }));
       });
       if (alive.current) {
-        router.replace(introAuthRoute(mode));
+        if (preview) preview.open(mode);
+        else router.replace(introAuthRoute(mode));
       }
     }
     catch (e) { if (alive.current) setError(e instanceof Error ? e.message : "Couldn't continue. Please try again."); }
     finally { submission.current = false; if (alive.current) setBusy(false); }
   };
   useEffect(() => {
-    if (status.seen && !submission.current) router.replace(introAuthRoute("login"));
-  }, [status.seen, router]);
+    if (status?.seen && !submission.current) router.replace(introAuthRoute("login"));
+  }, [status?.seen, router]);
   const brand = useAnimatedStyle(() => ({ opacity: interpolate(progress.value, [0, 0.75], [0, 1], Extrapolation.CLAMP) }));
   const button = useAnimatedStyle(() => ({ transform: [{ scale: press.value }] }));
   const leaving = useAnimatedStyle(() => ({ opacity: exit.value }));
   const available = height - insets.top - Math.max(insets.bottom, 12) - 56 - 174;
   const visualHeight = Math.max(120, Math.min(340, available - (fontScale > 1.3 ? 310 : 245)));
-  const motion = focused && foreground;
-  if (reducedSetting === null || (status.seen && !busy)) return <View style={s.screen}><StatusBar style={c.mode === "dark" ? "light" : "dark"} /></View>;
+  const motion = revealed && !landing && focused && foreground;
+  if (reducedSetting === null || (status?.seen && !busy)) return <View style={s.screen}><StatusBar style={c.mode === "dark" ? "light" : "dark"} /></View>;
   return <View style={s.screen}>
     <StatusBar style={c.mode === "dark" ? "light" : "dark"} />
     <AnimatedBackground progress={progress} active={motion} reduced={reduced} />
     <Animated.View style={[s.safe, { paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 12) }, leaving]}>
       <View style={s.header}>
-        <Animated.View style={[s.brand, brand]} accessible={false}><BrandMark size={23} palette={ONBOARDING_THEME} /><Text style={s.brandName}>TallySpends</Text></Animated.View>
+        {preview ? <Pressable accessibilityRole="button" onPress={preview.exit} style={s.skip}><Text style={s.skipText}>Exit preview</Text></Pressable> : <Animated.View style={[s.brand, brand]} accessible={false}><BrandMark size={23} palette={ONBOARDING_THEME} /><Text style={s.brandName}>TallySpends</Text></Animated.View>}
         <Pressable accessibilityRole="button" accessibilityLabel={"Skip introduction and sign in"} disabled={busy} onPress={() => void finish("login")} style={s.skip}><Text style={s.skipText}>{"Skip"}</Text></Pressable>
       </View>
       <Animated.ScrollView ref={pager} horizontal pagingEnabled bounces={false} scrollEnabled={!busy} directionalLockEnabled showsHorizontalScrollIndicator={false} onScroll={scroll} scrollEventThrottle={16} style={{ flex: 1 }}>
@@ -143,7 +156,7 @@ export default function OnboardingScreen() {
       </Animated.ScrollView>
       <View style={s.footer}>
         <View style={s.progress} accessibilityLabel={`Introduction ${index + 1} of 4`}>{INTRO_PAGES.map((page, i) => <ProgressDot key={page.label} index={i} progress={progress} selected={index === i} onPress={() => go(i)} />)}</View>
-        {!!(error || (status.error)) && <Text accessibilityLiveRegion="polite" style={s.error}>{error || status.error}</Text>}
+        {!!(error || status?.error) && <Text accessibilityLiveRegion="polite" style={s.error}>{error || status?.error}</Text>}
         <Animated.View style={button}><Pressable accessibilityRole="button" accessibilityLabel={index === 3 ? "Get Started. Create an account." : "Next introduction"} accessibilityState={{ disabled: busy, busy }} disabled={busy}
           onPressIn={() => { if (!reduced) press.set(withTiming(0.985, { duration: 100 })); }}
           onPressOut={() => { press.set(reduced ? 1 : withSpring(1, { damping: 24, stiffness: 220 })); }}
@@ -153,7 +166,7 @@ export default function OnboardingScreen() {
           }} style={s.primary}>
           {busy ? <ActivityIndicator color={c.brand} /> : <><Animated.Text key={index === 3 ? "start" : "next"} entering={reduced ? undefined : FadeIn.duration(160)} exiting={reduced ? undefined : FadeOut.duration(100)} style={s.primaryText}>{index === 3 ? "Get Started" : "Next"}</Animated.Text><Ionicons name="arrow-forward" size={19} color={c.brand} /></>}
         </Pressable></Animated.View>
-        <Pressable accessibilityRole="button" disabled={busy} onPress={() => void finish("login")} style={s.secondary}><Text style={s.secondaryText}>{"I already have an account"}</Text></Pressable>
+        <Pressable accessibilityRole="button" disabled={busy} onPress={() => void finish("login")} style={s.secondary}><Text style={s.secondaryText}>Already have an account? <Text style={{ color: c.text, textDecorationLine: "underline", fontWeight: "600" }}>Log in</Text></Text></Pressable>
       </View>
     </Animated.View>
   </View>;

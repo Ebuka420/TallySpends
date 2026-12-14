@@ -73,13 +73,13 @@ test("the setup navigation always renders an unguarded index fallback during hyd
   const screens = collectScreens(tree);
   assert.equal(moduleInstance.exports.unstable_settings.anchor, "index");
   assert.deepEqual(screens.find(screen => screen.name === "index"), { name: "index", enabled: true, protectedParent: false });
-  assert.deepEqual(screens.filter(screen => ["goals", "job", "pin", "complete"].includes(screen.name) && screen.enabled), []);
+  assert.deepEqual(screens.filter(screen => ["birthday", "goals", "job", "pin", "complete"].includes(screen.name) && screen.enabled), []);
 });
 
 test("exactly the saved stage is available after hydration", () => {
-  for (const stage of ["job", "goals", "pin", "complete"]) {
+  for (const stage of ["birthday", "job", "goals", "pin", "complete"]) {
     const screens = collectScreens(renderLayout({ setupReady: true, onboardingStage: stage }));
-    const allowed = screens.filter(screen => screen.enabled && ["goals", "job", "pin", "complete"].includes(screen.name));
+    const allowed = screens.filter(screen => screen.enabled && ["birthday", "goals", "job", "pin", "complete"].includes(screen.name));
     assert.deepEqual(allowed.map(screen => screen.name), [stage]);
     assert.ok(screens.some(screen => screen.name === "index" && screen.enabled && !screen.protectedParent));
   }

@@ -17,6 +17,7 @@ export default function AccountSetupLayout() {
   }), [reduced]);
   return <Stack screenOptions={screenOptions}>
     <Stack.Screen name="index" />
+    <Stack.Protected guard={canAccessOnboardingStage("birthday", onboardingStage, setupReady)}><Stack.Screen name="birthday" /></Stack.Protected>
     <Stack.Protected guard={canAccessOnboardingStage("goals", onboardingStage, setupReady)}><Stack.Screen name="goals" /></Stack.Protected>
     <Stack.Protected guard={canAccessOnboardingStage("job", onboardingStage, setupReady)}><Stack.Screen name="job" /></Stack.Protected>
     <Stack.Protected guard={canAccessOnboardingStage("pin", onboardingStage, setupReady)}><Stack.Screen name="pin" /></Stack.Protected>
