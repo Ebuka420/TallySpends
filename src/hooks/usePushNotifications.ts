@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AppState, Platform } from "react-native";
 import { registerForPushNotificationsAsync, syncPushTokenWithBackend } from "../services/pushNotificationService";
 import { getProfileSnapshot, subscribeProfile } from "../profile/repository";
+import { useInsightNotifications } from '../insights/useInsightNotifications';
 
 export interface UsePushNotificationsResult {
   expoPushToken: string | null;
@@ -17,6 +18,7 @@ export interface UsePushNotificationsResult {
  * Integrates directly with Expo Router for deep linking.
  */
 export function usePushNotifications(unlocked = false): UsePushNotificationsResult {
+  useInsightNotifications(unlocked);
   const router = useRouter();
   const account = useSyncExternalStore(subscribeProfile, getProfileSnapshot, getProfileSnapshot);
   const [expoPushToken, setExpoPushToken] = useState<string | null>(null);

@@ -10,6 +10,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { ActivityIndicator, Alert, FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { registerForPushNotificationsAsync, syncPushTokenWithBackend, scheduleInstantLocalNotification, STORAGE_KEY_PUSH_TOKEN } from "../src/services/pushNotificationService";
 import { type NotificationItem, useAppStore } from "../src/store";
+import { insightRoute } from '../src/insights/navigation';
 
 type FilterTab = "all" | "transactions" | "alerts" | "updates";
 type Direction = "incoming" | "outgoing" | null;
@@ -104,7 +105,7 @@ export default function NotificationsScreen() {
   const handleNotificationPress = (item: NotificationItem) => {
     void Haptics.selectionAsync().catch(() => {});
     if (item.isUnread) void markNotificationAsRead(item.id);
-    const route = item.route || (item.type === "transaction" && item.referenceId
+    const route = item.route || (item.type === 'insight' ? insightRoute({ insightId: item.referenceId }) : item.type === "transaction" && item.referenceId
       ? `/transaction-details?id=${encodeURIComponent(item.referenceId)}` : undefined);
     if (route) router.push(route as any);
   };

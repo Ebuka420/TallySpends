@@ -220,8 +220,8 @@ export default function App() {
     [selectedAccount, wallet.ledger, wallet.balance, wallet.error],
   );
   const scopedInsights = useMemo(
-    () => dashboardInsightCards(activity),
-    [activity],
+    () => dashboardInsightCards(activity, new Date(), budgetError ? undefined : budgetWallet?.budgets),
+    [activity, budgetWallet, budgetError],
   );
   const openSelectedInsights = () =>
     router.push({
@@ -621,7 +621,10 @@ export default function App() {
                   themePreference={themePreference}
                   cards={scopedInsights.map((insight) => ({
                     ...insight,
-                    onPress: openSelectedInsights,
+                    onPress: () => router.push({ pathname: '/insights', params: {
+                      accountId: insight.overall ? undefined : effectiveAccountId, section: insight.section, insightId: insight.id,
+                      startDate: insight.startDate, endDate: insight.endDate,
+                    } }),
                   }))}
                   emptyState={{
                     icon: "bulb-outline",

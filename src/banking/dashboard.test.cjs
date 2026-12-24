@@ -40,7 +40,7 @@ test('switching between two verified banks keeps their records and stats separat
   const first = dashboardActivity(a, wallet, true); const second = dashboardActivity(b, wallet, true);
   assert.deepEqual(first.records.map(item => item.id), ['zenith-1']);
   assert.deepEqual(second.records.map(item => item.id), ['other-1']);
-  assert.match(dashboardInsightCards(first, now)[1].text, /70\.00/);
+  assert.match(dashboardInsightCards(first, now)[0].text, /70\.00/);
   assert.match(dashboardInsightCards(second, now)[0].text, /900\.00/);
   assert.doesNotMatch(JSON.stringify(dashboardInsightCards(second, now)), /70\.00|5,000/);
 });
@@ -48,8 +48,10 @@ test('wallet cards use wallet ledger only; pending/reversed entries remain visib
   const data = dashboardActivity(undefined, wallet, true);
   assert.equal(data.name, 'TallySpends wallet'); assert.equal(data.records.length, 4);
   const cards = dashboardInsightCards(data, now);
-  assert.match(cards[0].text, /5,000\.00/); assert.match(cards[1].text, /300\.00/);
-  assert.match(cards[1].text, /latest 50/);
+  assert.match(cards[0].text, /5,000\.00/); assert.match(cards[0].text, /300\.00/);
+  assert.match(cards[0].text, /latest 50/);
+  assert.equal(cards[0].section, 'story');
+  assert.equal(cards[0].startDate, '2026-11-01');
   assert.equal(data.records.find(item => item.id === '4').status, 'Reversed');
   assert.deepEqual(dashboardActivity(undefined, wallet, false).records, []);
 });
@@ -67,4 +69,16 @@ test('duplicate backend records for the same linked account produce one logical 
   const duplicate = { ...zenith, availableBalance: 2000 };
   assert.deepEqual(dashboardBankAccounts([zenith, duplicate]), [zenith]);
   assert.equal(retainedSelection(bankSelectionKey('12'), dashboardBankAccounts([zenith, duplicate])), bankSelectionKey('12'));
+});
+
+test('overall budget previews are labelled and never attributed to a selected bank', () => {
+  const budgets = [{ id: 'food', userId: 'owner', name: 'Food', category: 'Food', allocatedAmount: 100000, spentAmount: 85000,
+    remainingAmount: 15000, startDate: '2026-11-01', endDate: '2026-11-30', status: 'active', period: 'custom' }];
+  const cards = dashboardInsightCards(dashboardActivity(undefined, wallet, true), now, budgets);
+  assert.equal(cards[0].id, 'budget:food');
+  assert.equal(cards[0].overall, true);
+  assert.equal(cards[0].section, 'budgets');
+  assert.match(cards[0].text, /Across all recorded transactions/);
+  const bank = dashboardActivity({ ...zenith, transactions: [{ id: 'bank-expense', title: 'Food', amount: 100, category: 'Food', type: 'expense', date: '2026-11-10' }] }, wallet, true);
+  assert.ok(dashboardInsightCards(bank, now, budgets).every(card => !card.overall));
 });

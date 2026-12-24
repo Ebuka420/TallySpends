@@ -19,12 +19,13 @@ test("month totals use recorded expenses and income, excluding future and invali
   assert.equal(data.buckets.reduce((sum, b) => sum + b.count, 0), 2);
 });
 
-test("weekly comparison starts Monday and compares equal day counts across year boundaries", () => {
+test("weekly range starts Monday across year boundaries and sparse history withholds trends", () => {
   const data = spendingSummary([tx("current", 20, "2025-12-29"), tx("before", 40, "2025-12-28"), tx("after", 10, "2026-01-03")], "week", new Date(2026, 0, 2));
   assert.equal(data.days, 5);
   assert.equal(data.spent, 2000);
   assert.equal(data.previousSpent, 4000);
-  assert.equal(data.change, -50);
+  assert.equal(data.change, null);
+  assert.equal(data.comparisonReady, false);
 });
 
 test("custom ranges include both boundaries and support single days and reversed dates", () => {

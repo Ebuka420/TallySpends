@@ -1,6 +1,9 @@
 import type { LinkedBankAccount } from "./backend";
 import type { WalletEntry } from "../wallet/api";
 import { accountInsights, accountMoney } from "./insights";
+import { financialIntelligence, type InsightSection } from '../insights/intelligence';
+import { dateKey } from '../dates/selection';
+import type { Budget } from '../budget/ledger';
 
 export function dashboardBankAccounts(accounts: readonly LinkedBankAccount[]) {
   // The bank catalogue supplies logos only. Cards require an explicitly linked
@@ -18,7 +21,7 @@ export type DashboardActivity = {
   id: string; title: string; amount: number; type: "income" | "expense";
   date: string; category: string; status?: string;
 };
-export type DashboardInsight = { id: string; title: string; text: string; icon: "arrow-down-outline" | "arrow-up-outline" | "pie-chart-outline" | "card-outline" };
+export type DashboardInsight = { id: string; title: string; text: string; overall?: boolean; section?: InsightSection; startDate?: string; endDate?: string; icon: "arrow-down-outline" | "arrow-up-outline" | "pie-chart-outline" | "card-outline" };
 export function dashboardActivity(account: LinkedBankAccount | undefined, walletEntries: readonly WalletEntry[], walletReady: boolean) {
   if (account) {
     // Do not substitute GET /transactions: its documented records have no bank
@@ -36,8 +39,17 @@ export function dashboardActivity(account: LinkedBankAccount | undefined, wallet
       category: entry.source, status: entry.status })),
   };
 }
-export function dashboardInsightCards(activity: ReturnType<typeof dashboardActivity>, now = new Date()): DashboardInsight[] {
+export function dashboardInsightCards(activity: ReturnType<typeof dashboardActivity>, now = new Date(), budgets?: Budget[]): DashboardInsight[] {
   if (!activity.available) return [];
+  if (activity.currency === 'NGN') {
+    const result = financialIntelligence({ transactions: activity.records, now, historyLimited: !activity.bank, budgets: activity.bank ? undefined : budgets });
+    return result.previews.map(insight => ({
+      id: insight.id, section: insight.section, title: insight.previewTitle ?? insight.title, overall: insight.section === 'budgets',
+      text: `${insight.previewText ?? insight.text}${insight.section === 'budgets' ? ' Across all recorded transactions.' : activity.bank ? '' : ' Within the latest 50 wallet entries.'}`,
+      icon: insight.section === 'categories' ? 'pie-chart-outline' : insight.section === 'progress' ? 'arrow-up-outline' : 'card-outline',
+      startDate: dateKey(result.data.start), endDate: dateKey(result.data.end),
+    }));
+  }
   const data = accountInsights({ id: "selected", bankName: activity.name, currency: activity.currency,
     transactions: activity.records.filter(tx => !tx.status || tx.status === "Posted") }, "month", now);
   if (!data.count) return [];

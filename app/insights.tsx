@@ -4,8 +4,9 @@ import BackButton from "../components/BackButton";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useThemeTokens } from "../src/ThemeExperience";
 import { Ionicons } from "@expo/vector-icons";
-import { useFocusEffect, useLocalSearchParams } from "expo-router";
-import React, { useCallback, useMemo, useState } from "react";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import React, { useCallback, useMemo, useRef, useState } from "react";
+import type { ScrollViewInstance } from 'react-native';
 import {
   Dimensions,
   LayoutAnimation,
@@ -18,7 +19,9 @@ import {
   View
 } from "react-native";
 import Svg, { Circle, Path } from "react-native-svg";
-import { spendingSummary } from "../src/insights/summary";
+import { financialIntelligence, type InsightSection } from '../src/insights/intelligence';
+import { insightDestination } from '../src/insights/navigation';
+import { InsightNarratives } from '../components/InsightNarratives';
 import { money } from "../src/budget/ledger";
 import { useAppStore } from "../src/store";
 import type { ThemePalette } from "../src/theme";
@@ -39,7 +42,14 @@ if (
 }
 
 export default function InsightsScreen() {
-  const { accountId: routeAccountId, startDate: routeStart, endDate: routeEnd } = useLocalSearchParams<{ accountId?: string; startDate?: string; endDate?: string }>();
+  const route = useLocalSearchParams<{ accountId?: string; startDate?: string; endDate?: string; section?: string; insightId?: string }>();
+  const { accountId: routeAccountId, startDate: routeStart, endDate: routeEnd } = route;
+  const destination = insightDestination(route);
+  const router = useRouter();
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const handledDestination = useRef('');
+  const [sectionPositions, setSectionPositions] = useState<Partial<Record<InsightSection, number>>>({});
+  const rememberSection = (section: InsightSection, y: number) => setSectionPositions(current => current[section] === y ? current : { ...current, [section]: y });
   const accountId = typeof routeAccountId === 'string' ? routeAccountId : null;
   React.useEffect(() => {
     setFinancialAccountScope(accountId === OVERVIEW_ID ? WALLET_ACCOUNT : accountId ? bankAccountScope(accountId) : ALL_ACCOUNTS);
@@ -53,8 +63,9 @@ export default function InsightsScreen() {
     saveTokens: async (token, refresh) => { await store.login(token, refresh); },
   });
   const selectedBank = isBank ? linked.accounts.find(account => account.id === accountId && account.status === 'Linked') : undefined;
-  const activity = accountId && (!isBank || selectedBank)
-    ? dashboardActivity(selectedBank, wallet.ledger, !!wallet.balance && !wallet.error) : null;
+  const activity = useMemo(() => accountId && (!isBank || selectedBank)
+    ? dashboardActivity(selectedBank, wallet.ledger, !!wallet.balance && !wallet.error) : null,
+    [accountId, isBank, selectedBank, wallet.ledger, wallet.balance, wallet.error]);
   const activityLoading = accountId ? isBank ? linked.loading : wallet.loading : transactionFeedState === 'idle' || transactionFeedState === 'loading';
   const activityError = accountId ? isBank ? linked.error : wallet.error : transactionFeedError;
   const activityName = accountId ? selectedBank?.bankName || (isBank ? 'Selected bank' : 'TallySpends wallet') : 'All recorded transactions';
@@ -87,12 +98,33 @@ export default function InsightsScreen() {
     setExpandedTipId((currentId) => (currentId === id ? null : id));
   };
 
-  const insightTransactions = activity ? activity.records.filter(record => !record.status || record.status === 'Posted') : accountId ? [] : transactions;
-  const data = useMemo(() => spendingSummary(insightTransactions, activeTab, new Date(), startDate, endDate), [insightTransactions, activeTab, startDate, endDate]);
-  const tipsLibrary = data.categories.map((category, index) => ({
-    id: category.name, title: category.name, short: money(category.amount) + ' recorded spending',
-    full: category.name + ' makes up ' + Math.round(category.amount / data.spent * 100) + '% of your spending in this period. Review these entries when setting your next category limit.', icon: 'pie-chart-outline'
+  const insightTransactions = useMemo(() => activity ? activity.records : accountId ? [] : transactions, [activity, accountId, transactions]);
+  const intelligence = useMemo(() => financialIntelligence({ transactions: insightTransactions, period: activeTab,
+    start: startDate, end: endDate, historyLimited: accountId === OVERVIEW_ID,
+    budgets: !accountId && !store.budgetError ? store.budgetWallet?.budgets : undefined,
+  }), [insightTransactions, activeTab, startDate, endDate, accountId, store.budgetWallet, store.budgetError]);
+  const { data } = intelligence;
+  const tipsLibrary = intelligence.section('categories').map(insight => ({
+    id: insight.id, title: insight.title, short: insight.metric + ' recorded spending',
+    full: insight.text + '\n\n' + insight.evidence.join('\n'), icon: 'pie-chart-outline'
   }));
+  React.useEffect(() => {
+    if (destination.insightId?.startsWith('category:')) setExpandedTipId(destination.insightId);
+  }, [destination.insightId]);
+  const targetSection = destination.section ?? intelligence.all.find(item => item.id === destination.insightId)?.section;
+  React.useEffect(() => {
+    if (!available || activityLoading || activityError || !targetSection) return;
+    if (routeStart && routeEnd && activeTab !== 'custom') return;
+    const key = [accountId, routeStart, routeEnd, targetSection, destination.insightId].join('|');
+    if (handledDestination.current === key) return;
+    const y = sectionPositions[targetSection];
+    if (y === undefined) return;
+    const frame = requestAnimationFrame(() => {
+      scrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: false });
+      handledDestination.current = key;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [accountId, routeStart, routeEnd, activeTab, destination.insightId, targetSection, sectionPositions, available, activityLoading, activityError]);
   const heatMapBlocks = data.buckets.map(bucket => !bucket.amount ? theme.surfaceSoft : bucket.amount / data.max > .5 ? theme.accent : theme.accentSoft);
   const largest = [...data.expenses].sort((a,b) => b.kobo - a.kobo)[0];
 
@@ -113,6 +145,7 @@ export default function InsightsScreen() {
       </View>
 
       <ScrollView
+        ref={scrollRef}
         contentContainerStyle={styles.scrollContainer}
         showsVerticalScrollIndicator={false}
       >
@@ -120,7 +153,8 @@ export default function InsightsScreen() {
         {activityLoading && <Text accessibilityLiveRegion="polite" style={{ color: theme.textSecondary }}>Refreshing insights…</Text>}
         {activityError && <TouchableOpacity accessibilityRole="button" onPress={retry}><Text style={{ color: theme.danger }}>{activityError} Tap to retry.</Text></TouchableOpacity>}
         {!available && !activityLoading && !activityError && <Text style={{ color: theme.textSecondary }}>Transaction details for {activityName} are unavailable for these insights.</Text>}
-        {available && !activityError && <>
+        {available && !data.totalsAvailable && <Text style={{ color: theme.danger }}>{intelligence.story.text}</Text>}
+        {available && !activityError && data.totalsAvailable && <>
         {/* --- TIMEFRAME TABS SEGMENTED CONTROL --- */}
         <View style={styles.segmentedControlFrame}>
           <TouchableOpacity
@@ -228,7 +262,7 @@ export default function InsightsScreen() {
                     { backgroundColor: theme.surfaceSoft },
                   ]}
                 >
-                  <Ionicons name="trending-up" size={12} color={theme.success} />
+                  <Ionicons name={data.change === null || data.change === 0 ? 'remove-outline' : data.change < 0 ? 'trending-down' : 'trending-up'} size={12} color={theme.accent} />
                 </View>
                 <Text style={styles.heroInlineBadgeText}>{data.changeLabel}</Text>
               </View>
@@ -290,12 +324,16 @@ export default function InsightsScreen() {
             onChange={(start, end) => { setStartDate(start); setEndDate(end); }} />
         )}
 
+        <InsightNarratives title="Your financial story" items={[intelligence.story]} theme={theme} focusedId={destination.insightId}
+          onLayout={event => rememberSection('story', event.nativeEvent.layout.y)} />
+        <Text style={{ color: theme.textSecondary, fontSize: 11, lineHeight: 17, marginBottom: 18 }}>{intelligence.coverage}</Text>
+
         {/* --- EXPENSE CATEGORIES SUMMARY LINES --- */}
         <View style={styles.categoryRowItemLine}>
           <Text style={styles.patternCategoryLabelString}>
             {data.top?.name || "No spending recorded"}
           </Text>
-          <Text style={styles.patternCategoryPercentValue}>{data.top ? Math.round(data.top.amount / data.spent * 100) + "%" : "?"}</Text>
+          <Text style={styles.patternCategoryPercentValue}>{data.top ? Math.round(data.top.amount / data.spent * 100) + "%" : "—"}</Text>
         </View>
 
         {/* --- HEATMAP PATTERNS WIDGET --- */}
@@ -310,6 +348,8 @@ export default function InsightsScreen() {
           {heatMapBlocks.map((color, idx) => (
             <View
               key={idx}
+              accessible
+              accessibilityLabel={`${data.buckets[idx].label}: ${money(data.buckets[idx].amount)}, ${data.buckets[idx].count} expenses`}
               style={[
                 styles.gridHeatMapIndividualCell,
                 { backgroundColor: color },
@@ -333,7 +373,12 @@ export default function InsightsScreen() {
           <Text style={styles.patternColorIndicatorDot}>{largest ? money(largest.kobo) : "?"}</Text>
         </View>
 
+        <InsightNarratives title="Spending behaviour" items={intelligence.section('behaviour')} theme={theme} focusedId={destination.insightId}
+          empty="Patterns will appear as you record expenses across more days. No spending habit has been inferred yet."
+          onLayout={event => rememberSection('behaviour', event.nativeEvent.layout.y)} />
+
         {/* --- DYNAMIC TIPS & RECOMMENDATIONS --- */}
+        <View onLayout={event => rememberSection('categories', event.nativeEvent.layout.y)}>
         <Text
           style={[
             styles.patternsWidgetHighlightTextEmphasis,
@@ -352,6 +397,8 @@ export default function InsightsScreen() {
             return (
               <TouchableOpacity
                 key={tip.id}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: isExpanded }}
                 style={[
                   styles.coachRecommendationCardItem,
                   isExpanded && styles.coachCardExpanded,
@@ -408,6 +455,22 @@ export default function InsightsScreen() {
             );
           })}
         </View>
+        </View>
+        <InsightNarratives title="Budget intelligence" items={intelligence.section('budgets')} theme={theme} focusedId={destination.insightId}
+          empty={accountId ? 'Your budgets cover all recorded transactions, so they are kept separate from this account’s activity.' : store.budgetError ? 'Budget insights are unavailable. Refresh your current budgets to try again.' : !store.budgetWallet ? 'Loading your current budgets…' : 'No active allocations were found for the current budget period.'}
+          onLayout={event => rememberSection('budgets', event.nativeEvent.layout.y)}>
+          <Text style={{ color: theme.textSecondary, fontSize: 11, lineHeight: 17 }}>Budget observations use your current budget dates, independently of the activity filter above.</Text>
+          <TouchableOpacity accessibilityRole="button" onPress={() => accountId ? router.push({ pathname: '/insights', params: { section: 'budgets' } }) : store.budgetError ? void store.reloadBudgetWallet(true) : router.push('/budgetspending')} style={{ paddingVertical: 14 }}>
+            <Text style={{ color: theme.accent, fontSize: 13, fontWeight: '600' }}>{accountId ? 'View overall budget insights' : store.budgetError ? 'Retry budgets' : 'Review budgets'}</Text>
+          </TouchableOpacity>
+        </InsightNarratives>
+        <InsightNarratives title="Financial opportunities" items={intelligence.section('opportunities')} theme={theme} focusedId={destination.insightId}
+          empty="Keep recording activity. Practical suggestions will appear when your spending or budget data supports them."
+          onLayout={event => rememberSection('opportunities', event.nativeEvent.layout.y)} />
+        <InsightNarratives title="Financial progress" items={intelligence.section('progress')} theme={theme} focusedId={destination.insightId}
+          empty={data.historyLimited ? intelligence.coverage : intelligence.comparisonNote}
+          onLayout={event => rememberSection('progress', event.nativeEvent.layout.y)} />
+        {destination.insightId && !intelligence.all.some(item => item.id === destination.insightId) && <Text accessibilityLiveRegion="polite" style={{ color: theme.textSecondary, fontSize: 12, lineHeight: 19, marginTop: 16 }}>This observation is no longer supported by the available records. The sections above reflect your current data.</Text>}
         </>}
       </ScrollView>
     </SafeAreaView>
